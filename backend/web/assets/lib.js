@@ -12,7 +12,7 @@ const store = {
 // ---------- Shared state ----------
 const listeners = new Set();
 let version = 0;
-export const state = { user: null, ready: false, favorites: new Set(), notifications: 0, chats: 0, toast: null, theme: store.get('theme') || 'dark' };
+export const state = { user: null, ready: false, favorites: new Set(), notifications: 0, chats: 0, toast: null, theme: store.get('theme') || 'light' };
 export const update = (patch) => { Object.assign(state, patch); version++; listeners.forEach(fn => fn()); };
 export const useStore = () => {
   const [seen, tick] = useState(version);
@@ -158,6 +158,9 @@ export const itemImages = (i) => (i?.images || []).map(n => `${IMAGE_BASE}/items
 export const CONDITIONS = { new: 'Brand new', like_new: 'Like new', good: 'Good', fair: 'Fair' };
 const ICONS = { electronics: '📱', vehicles: '🚗', furniture: '🪑', clothing: '👗', sports: '⚽', tools: '🔧', books: '📚', party: '🎉', cameras: '📷', sherwani: '🤵', suit: '👔', bridal: '💍', accessories: '👜', other: '📦' };
 export const catIcon = (c) => ICONS[c] || (['lehenga', 'saree', 'gown', 'dress', 'kurta', 'indo_western'].includes(c) ? '👗' : '📦');
+// One colour per category, used for tiles and photo placeholders.
+const HUES = { clothing: 'rani', electronics: 'indigo', vehicles: 'teal', furniture: 'marigold', sports: 'lime', tools: 'tangerine', books: 'sky', party: 'violet', cameras: 'coral', other: 'sand' };
+export const catHue = (c) => HUES[c] || (['lehenga', 'saree', 'gown', 'dress', 'kurta', 'indo_western', 'sherwani', 'suit', 'bridal', 'accessories'].includes(c) ? 'rani' : 'sand');
 export const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 
 let categoriesPromise;
@@ -214,7 +217,7 @@ export const ItemCard = ({ item }) => {
   const boosted = item.isBoosted && new Date(item.boostExpiresAt) > new Date();
   return html`<article class="card">
     <${Link} href=${`/items/${item.id}`} class="card-link">
-      <div class="thumb"><${Img} src=${itemImages(item)[0]} alt="" fallback=${catIcon(item.category)}/>${boosted && html`<span class="promo">Promoted</span>`}</div>
+      <div class=${`thumb hue-${catHue(item.category)}`}><${Img} src=${itemImages(item)[0]} alt="" fallback=${catIcon(item.category)}/>${boosted && html`<span class="promo">Promoted</span>`}</div>
       <h3>${item.title}</h3>
       <p class="muted">${[item.location?.city, CONDITIONS[item.condition]].filter(Boolean).join(' · ')}</p>
       <p class="price"><b>${money(item.pricePerDay)}</b> per day</p>

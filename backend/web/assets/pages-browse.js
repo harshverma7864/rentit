@@ -1,7 +1,7 @@
 // Home, browse, item detail, seller profile and favourites.
 import {
   html, useState, useEffect, useLoad, useStore, useBusy, api, go, Link, Load, Empty, Grid, Img, Avatar, Field, Modal, Stars,
-  money, date, words, itemImages, catIcon, CONDITIONS, getCategories, toggleFavorite, toast, isoDay, canList,
+  money, date, words, itemImages, catIcon, catHue, CONDITIONS, getCategories, toggleFavorite, toast, isoDay, canList,
 } from './lib.js';
 
 export const Home = () => {
@@ -9,24 +9,35 @@ export const Home = () => {
   const [q, setQ] = useState('');
   const cats = useLoad(getCategories);
   const rec = useLoad(() => api.get('/items/recommended'));
+  const icon = (id) => cats.data?.find(c => c.id === id)?.icon || catIcon(id);
   return html`
     <section class="hero">
-      <h1>Rent anything you need, for just the days you need it</h1>
-      <p>Clothes, cameras, tools, vehicles and more from people near you.</p>
-      <form class="search" role="search" onSubmit=${(e) => { e.preventDefault(); go(`/browse${q ? `?search=${encodeURIComponent(q)}` : ''}`); }}>
-        <input type="search" aria-label="Search items" placeholder="Try “camera” or “sherwani”" value=${q} onInput=${e => setQ(e.target.value)}/>
-        <button class="btn">Search</button>
-      </form>
+      <div class="hero-copy">
+        <h1>Rent it for the days you need it</h1>
+        <p>Outfits for the wedding, a camera for the trip, a drill for one afternoon. Borrow from people near you.</p>
+        <form class="search" role="search" onSubmit=${(e) => { e.preventDefault(); go(`/browse${q ? `?search=${encodeURIComponent(q)}` : ''}`); }}>
+          <input type="search" aria-label="Search items" placeholder="Try “camera” or “sherwani”" value=${q} onInput=${e => setQ(e.target.value)}/>
+          <button class="btn">Search</button>
+        </form>
+      </div>
+      <nav class="mosaic" aria-label="Popular categories">${FEATURED.map(([id, name, line]) => html`
+        <${Link} key=${id} class=${`tile hue-${catHue(id)}`} href=${`/browse?category=${id}`}><b>${name}</b><span>${line}</span><i aria-hidden="true">${icon(id)}</i><//>`)}</nav>
     </section>
-    <section><h2>Categories</h2>
-      <${Load} q=${cats}>${(list) => html`<div class="cats">${list.map(c => html`<${Link} key=${c.id} class="cat" href=${`/browse?category=${c.id}`}><span aria-hidden="true">${c.icon}</span>${c.name}<//>`)}</div>`}<//>
+    <section><h2>All categories</h2>
+      <${Load} q=${cats}>${(list) => html`<div class="cats">${list.map(c => html`<${Link} key=${c.id} class=${`cat hue-${catHue(c.id)}`} href=${`/browse?category=${c.id}`}><span aria-hidden="true">${c.icon}</span>${c.name}<//>`)}</div>`}<//>
     </section>
     <section><div class="row between"><h2>Recommended for you</h2><${Link} href="/browse">See all<//></div>
       <${Load} q=${rec}>${({ items }) => items.length ? html`<${Grid} items=${items}/>` : html`<${Empty} title="No items yet">Be the first to list something.<//>`}<//>
     </section>
-    ${!canList(user) && html`<section class="panel cta"><div><h2>Own something people would rent?</h2><p class="muted">Verify your ID once, list your items and earn from them.</p></div>
+    <section class="how"><h2>How renting works</h2>
+      <ol>${STEPS.map(([t, d]) => html`<li key=${t}><h3>${t}</h3><p>${d}</p></li>`)}</ol>
+    </section>
+    ${!canList(user) && html`<section class="cta"><div><h2>Own something people would rent?</h2><p>Verify your ID once, list your items and earn from them.</p></div>
       <${Link} class="btn" href="/become-seller">Become a seller<//></section>`}`;
 };
+
+const FEATURED = [['clothing', 'Outfits', 'Lehengas, sherwanis, suits'], ['cameras', 'Cameras', 'For trips and shoots'], ['vehicles', 'Vehicles', 'Get around for a day'], ['party', 'Party gear', 'Make the night'], ['tools', 'Tools', 'Fix it this weekend']];
+const STEPS = [['Ask for your dates', 'Send a request. The owner accepts, or you agree a price first.'], ['Pay into RentPe', 'Rent and deposit are held, not handed to the owner yet.'], ['Collect and enjoy', 'Pick it up or get it delivered, and take a photo.'], ['Return it', 'Once the owner confirms, your deposit comes back, less any damage.']];
 
 const DISTANCES = [['', 'Any distance'], ['5', 'Within 5 km'], ['10', 'Within 10 km'], ['15', 'Within 15 km'], ['50', 'Within 50 km']];
 
@@ -107,7 +118,7 @@ const Gallery = ({ item }) => {
   const [i, setI] = useState(0);
   const [zoom, setZoom] = useState(false);
   return html`<div class="gallery">
-    <button class="main-photo" disabled=${!images.length} aria-label="Enlarge photo" onClick=${() => setZoom(true)}><${Img} src=${images[i]} alt=${item.title} fallback=${catIcon(item.category)}/></button>
+    <button class=${`main-photo hue-${catHue(item.category)}`} disabled=${!images.length} aria-label="Enlarge photo" onClick=${() => setZoom(true)}><${Img} src=${images[i]} alt=${item.title} fallback=${catIcon(item.category)}/></button>
     ${images.length > 1 && html`<div class="strip">${images.map((u, n) => html`<button key=${u} class=${n === i ? 'on' : ''} aria-label=${`Photo ${n + 1} of ${images.length}`} onClick=${() => setI(n)}><${Img} src=${u}/></button>`)}</div>`}
     ${zoom && html`<${Modal} title=${item.title} onClose=${() => setZoom(false)}><img class="zoomed" src=${images[i]} alt=${item.title}/><//>`}
   </div>`;

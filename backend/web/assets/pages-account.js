@@ -135,7 +135,7 @@ const topUp = async (amount) => {
     const paid = await new Promise((ok, fail) => {
       const checkout = new window.Razorpay({
         key: order.keyId, order_id: order.orderId, amount: order.amount, currency: order.currency, name: 'RentPe', description: 'Add money to wallet',
-        prefill: { name: state.user.name, email: state.user.email || '', contact: state.user.phone || '' }, theme: { color: '#D91F47' },
+        prefill: { name: state.user.name, email: state.user.email || '', contact: state.user.phone || '' }, theme: { color: '#D3105A' },
         handler: ok, modal: { ondismiss: () => fail(new Error('Payment cancelled. No money was added.')) },
       });
       checkout.open();

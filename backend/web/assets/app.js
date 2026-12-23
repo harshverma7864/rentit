@@ -1,6 +1,6 @@
 // App shell and routes.
 import { render } from './vendor/preact-htm.js';
-import { html, useState, useEffect, useStore, usePoll, Link, Empty, Loading, Avatar, startSession, loadCounts, hasToken, go, toast, update } from './lib.js';
+import { html, useState, useEffect, useStore, usePoll, Link, Empty, Loading, Avatar, startSession, loadCounts, hasToken, go, toast, update, setTheme } from './lib.js';
 import { Home, Browse, ItemPage, SellerPage, Favorites } from './pages-browse.js';
 import { Login, Register, PhoneLogin } from './pages-auth.js';
 import {
@@ -40,10 +40,11 @@ const App = () => {
     <header class="top"><div class="bar">
       <${Link} class="brand" href="/"><img src="/assets/logo.png" alt="" width="34" height="34"/>RentPe<//>
       <nav class="desk" aria-label="Main"><${Link} href="/browse" aria-current=${on('/browse')}>Browse<//>${s.user && html`<${Link} href="/bookings" aria-current=${on('/bookings')}>Bookings<//><${Link} href="/chats" aria-current=${on('/chats')}>Chats<${Dot} n=${s.chats}/><//>`}<${Link} href="/list-item" aria-current=${on('/list-item')}>List an item<//></nav>
-      <div class="row">${s.user ? html`<${Link} class="icon-btn" href="/notifications" aria-label=${`Notifications, ${s.notifications} unread`}>🔔<${Dot} n=${s.notifications}/><//><${Link} class="desk" href="/profile" aria-label="Your profile"><${Avatar} user=${s.user} size=${36}/><//>`
+      <div class="row"><button class="icon-btn" aria-label=${`Switch to ${s.theme === 'dark' ? 'light' : 'dark'} mode`} onClick=${() => setTheme(s.theme === 'dark' ? 'light' : 'dark')}>${s.theme === 'dark' ? '☀️' : '🌙'}</button>${s.user ? html`<${Link} class="icon-btn" href="/notifications" aria-label=${`Notifications, ${s.notifications} unread`}>🔔<${Dot} n=${s.notifications}/><//><${Link} class="desk" href="/profile" aria-label="Your profile"><${Avatar} user=${s.user} size=${36}/><//>`
         : s.ready && html`<${Link} class="btn ghost" href="/login">Sign in<//><${Link} class="btn desk" href="/register">Sign up<//>`}</div>
     </div></header>
     <main id="main" tabindex="-1">${!route ? html`<${Empty} icon="🧭" title="Page not found"><${Link} class="btn" href="/">Go home<//><//>` : (!s.ready || blocked) ? html`<${Loading}/>` : html`<${Page} key=${pathname} id=${pathname.match(route.re).groups?.id} query=${new URLSearchParams(search)}/>`}</main>
+    <footer class="foot"><b>RentPe</b><span>Rent from people near you.</span></footer>
     <nav class="tabbar" aria-label="Main">${[['/', '🏠', 'Home'], ['/bookings', '📅', 'Bookings'], ['/list-item', '➕', 'List'], ['/chats', '💬', 'Chats', s.chats], ['/profile', '👤', 'Profile']].map(([h, i, t, n]) => html`<${Link} key=${h} href=${h} aria-current=${on(h)}><span aria-hidden="true">${i}<${Dot} n=${n}/></span>${t}<//>`)}</nav>
     ${s.toast && html`<div class=${`toast ${s.toast.kind}`} role="status"><span>${s.toast.text}</span><button aria-label="Dismiss" onClick=${() => update({ toast: null })}>✕</button></div>`}`;
 };
