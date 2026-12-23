@@ -37,10 +37,10 @@
         <td><%= new Date(app.createdAt).toLocaleDateString() %></td>
         <td>
           <div class="doc-images">
-            <% if (app.aadhaarFront) { %><img class="doc-preview" src="https://rentpe.store/uploads/images/<%= app.aadhaarFront %>" title="Aadhaar Front"><% } %>
-            <% if (app.aadhaarBack) { %><img class="doc-preview" src="https://rentpe.store/uploads/images/<%= app.aadhaarBack %>" title="Aadhaar Back"><% } %>
-            <% if (app.panFront) { %><img class="doc-preview" src="https://rentpe.store/uploads/images/<%= app.panFront %>" title="PAN Front"><% } %>
-            <% if (app.panBack) { %><img class="doc-preview" src="https://rentpe.store/uploads/images/<%= app.panBack %>" title="PAN Back"><% } %>
+            <a href="/admin/seller-applications/<%= app.id %>/document/aadhaarFront" target="_blank" rel="noopener"><img class="doc-preview" loading="lazy" src="/admin/seller-applications/<%= app.id %>/document/aadhaarFront" alt="Aadhaar Front" title="Aadhaar Front"></a>
+            <a href="/admin/seller-applications/<%= app.id %>/document/aadhaarBack" target="_blank" rel="noopener"><img class="doc-preview" loading="lazy" src="/admin/seller-applications/<%= app.id %>/document/aadhaarBack" alt="Aadhaar Back" title="Aadhaar Back"></a>
+            <a href="/admin/seller-applications/<%= app.id %>/document/panFront" target="_blank" rel="noopener"><img class="doc-preview" loading="lazy" src="/admin/seller-applications/<%= app.id %>/document/panFront" alt="PAN Front" title="PAN Front"></a>
+            <a href="/admin/seller-applications/<%= app.id %>/document/panBack" target="_blank" rel="noopener"><img class="doc-preview" loading="lazy" src="/admin/seller-applications/<%= app.id %>/document/panBack" alt="PAN Back" title="PAN Back"></a>
           </div>
         </td>
         <td>

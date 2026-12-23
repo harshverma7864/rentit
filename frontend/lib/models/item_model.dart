@@ -1,5 +1,6 @@
 import 'user_model.dart';
 import '../services/api_service.dart';
+import '../utils/parse.dart';
 
 /// Describes one spec field for a category (from GET /api/items/categories).
 class SpecField {
@@ -75,6 +76,8 @@ class ItemModel {
   final bool isBoosted;
   final DateTime? boostExpiresAt;
   final DateTime? createdAt;
+  final String approvalStatus; // pending_approval, approved, rejected
+  final String rejectionReason;
   // Category-specific attributes (JSONB from backend)
   final Map<String, dynamic> specs;
 
@@ -104,6 +107,8 @@ class ItemModel {
     this.isBoosted = false,
     this.boostExpiresAt,
     this.createdAt,
+    this.approvalStatus = 'approved',
+    this.rejectionReason = '',
     this.specs = const {},
   });
 
@@ -120,11 +125,11 @@ class ItemModel {
       images:
           (json['images'] as List?)?.map<String>((e) => e.toString()).toList() ??
               [],
-      pricePerHour: (json['pricePerHour'] ?? 0).toDouble(),
-      pricePerDay: (json['pricePerDay'] ?? 0).toDouble(),
-      pricePerWeek: (json['pricePerWeek'] ?? 0).toDouble(),
-      price: (json['price'] ?? 0).toDouble(),
-      securityDeposit: (json['securityDeposit'] ?? 0).toDouble(),
+      pricePerHour: parseDouble(json['pricePerHour']),
+      pricePerDay: parseDouble(json['pricePerDay']),
+      pricePerWeek: parseDouble(json['pricePerWeek']),
+      price: parseDouble(json['price']),
+      securityDeposit: parseDouble(json['securityDeposit']),
       condition: json['condition'] ?? 'good',
       location: json['location'] != null
           ? LocationModel.fromJson(json['location'])
@@ -136,7 +141,7 @@ class ItemModel {
       rules: json['rules'] ?? '',
       maxRentalDays: json['maxRentalDays'] ?? 30,
       deliveryAvailable: json['deliveryAvailable'] ?? false,
-      deliveryFee: (json['deliveryFee'] ?? 0).toDouble(),
+      deliveryFee: parseDouble(json['deliveryFee']),
       deliveryOptions: (json['deliveryOptions'] as List?)
               ?.map<String>((e) => e.toString())
               .toList() ??
@@ -148,6 +153,8 @@ class ItemModel {
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'])
           : null,
+      approvalStatus: json['approvalStatus'] ?? 'approved',
+      rejectionReason: json['rejectionReason'] ?? '',
       specs: json['specs'] is Map<String, dynamic> ? json['specs'] : {},
     );
   }

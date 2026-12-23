@@ -24,7 +24,7 @@
       <tr>
         <td>
           <% if (item.images && item.images.length > 0) { %>
-            <img class="thumb" src="https://rentpe.store/uploads/images/<%= item.images[0] %>" alt="">
+            <img class="thumb" src="https://rentpe.store/uploads/images/items/<%= item.id %>/<%= item.images[0] %>" alt="">
           <% } else { %>—<% } %>
         </td>
         <td><%= item.title %></td>

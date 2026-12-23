@@ -559,7 +559,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                                         color: Colors.orange),
                                                     const SizedBox(width: 4),
                                                     Text(
-                                                      'Upgrade to view contact',
+                                                      'Open profile to see contact',
                                                       style: TextStyle(
                                                         color: Colors.orange,
                                                         fontSize: 12,

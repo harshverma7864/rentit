@@ -19,6 +19,7 @@ class SellerProfileScreen extends StatefulWidget {
 class _SellerProfileScreenState extends State<SellerProfileScreen> {
   final ApiService _api = ApiService();
   UserModel? _seller;
+  String? _phone;
   List<ItemModel> _items = [];
   List<ReviewModel> _reviews = [];
   bool _isLoading = true;
@@ -76,6 +77,8 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
                       children: [
                         // Profile header
                         _buildProfileHeader(),
+                        const SizedBox(height: 12),
+                        _buildContact(),
                         const SizedBox(height: 24),
 
                         // Stats
@@ -118,6 +121,32 @@ class _SellerProfileScreenState extends State<SellerProfileScreen> {
                     ),
                   ),
                 ),
+    );
+  }
+
+  Future<void> _unlockContact() async {
+    try {
+      final data = await ApiService().post('/auth/user/${widget.userId}/contact', body: {});
+      if (mounted) setState(() => _phone = data['phone'] as String?);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Widget _buildContact() {
+    final phone = _phone ?? _seller!.phone;
+    if (phone.isNotEmpty) {
+      return Row(children: [
+        const Icon(Icons.phone, size: 18),
+        const SizedBox(width: 8),
+        SelectableText(phone, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+      ]);
+    }
+    return OutlinedButton.icon(
+      onPressed: _unlockContact,
+      icon: const Icon(Icons.lock_open_rounded, size: 18),
+      label: const Text('Show phone number (uses 1 contact view)'),
     );
   }
 

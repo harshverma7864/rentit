@@ -25,10 +25,10 @@ const firebaseAuthSchema = z.object({
 
 const updateProfileSchema = z.object({
   body: z.object({
-    name: z.string().optional(),
-    email: z.string().email().optional(),
-    phone: z.string().optional(),
-  }).passthrough(),
+    name: z.string().max(100).optional(),
+    email: z.union([z.string().email(), z.literal('')]).optional(),
+    phone: z.string().min(10).max(15).optional(),
+  }),
 });
 
 const updateLocationSchema = z.object({

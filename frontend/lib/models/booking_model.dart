@@ -1,5 +1,7 @@
 import 'item_model.dart';
 import 'user_model.dart';
+import '../services/api_service.dart';
+import '../utils/parse.dart';
 
 class NegotiationEntry {
   final String from;
@@ -17,7 +19,7 @@ class NegotiationEntry {
   factory NegotiationEntry.fromJson(Map<String, dynamic> json) {
     return NegotiationEntry(
       from: json['from'] ?? '',
-      amount: (json['amount'] ?? 0).toDouble(),
+      amount: parseDouble(json['amount']),
       message: json['message'] ?? '',
       timestamp: json['timestamp'] != null
           ? DateTime.tryParse(json['timestamp'])
@@ -60,6 +62,8 @@ class BookingModel {
   final String securityDepositStatus;
   final String returnStatus;
   final String returnNote;
+  final String receiptImage;
+  final bool returnRequested;
 
   BookingModel({
     required this.id,
@@ -94,6 +98,8 @@ class BookingModel {
     this.securityDepositStatus = 'unpaid',
     this.returnStatus = 'none',
     this.returnNote = '',
+    this.receiptImage = '',
+    this.returnRequested = false,
   });
 
   factory BookingModel.fromJson(Map<String, dynamic> json) {
@@ -111,8 +117,8 @@ class BookingModel {
           : null,
       startDate: DateTime.tryParse(json['startDate'] ?? '') ?? DateTime.now(),
       endDate: DateTime.tryParse(json['endDate'] ?? '') ?? DateTime.now(),
-      totalPrice: (json['totalPrice'] ?? 0).toDouble(),
-      securityDeposit: (json['securityDeposit'] ?? 0).toDouble(),
+      totalPrice: parseDouble(json['totalPrice']),
+      securityDeposit: parseDouble(json['securityDeposit']),
       quantity: json['quantity'] ?? 1,
       status: json['status'] ?? 'pending',
       deliveryOption: json['deliveryOption'] ?? 'pickup',
@@ -131,7 +137,7 @@ class BookingModel {
           ? DateTime.tryParse(json['createdAt'])
           : null,
       proposedPrice: json['proposedPrice'] != null
-          ? (json['proposedPrice']).toDouble()
+          ? parseDouble(json['proposedPrice'])
           : null,
       negotiationStatus: json['negotiationStatus'] ?? 'none',
       negotiationHistory: (json['negotiationHistory'] as List?)
@@ -139,7 +145,7 @@ class BookingModel {
               .toList() ??
           [],
       finalPrice: json['finalPrice'] != null
-          ? (json['finalPrice']).toDouble()
+          ? parseDouble(json['finalPrice'])
           : null,
       eventDate: json['eventDate'] != null
           ? DateTime.tryParse(json['eventDate'])
@@ -151,6 +157,8 @@ class BookingModel {
       securityDepositStatus: json['securityDepositStatus'] ?? 'unpaid',
       returnStatus: json['returnStatus'] ?? 'none',
       returnNote: json['returnNote'] ?? '',
+      receiptImage: json['receiptImage'] ?? '',
+      returnRequested: json['returnRequested'] ?? false,
     );
   }
 
@@ -172,6 +180,11 @@ class BookingModel {
         return status;
     }
   }
+
+  String get receiptImageUrl =>
+      receiptImage.isNotEmpty ? '${ApiService.imageBaseUrl}/receipts/$id/$receiptImage' : '';
+
+  bool get isOverdue => status == 'active' && endDate.isBefore(DateTime.now());
 
   int get rentalDays => endDate.difference(startDate).inDays.clamp(1, 9999);
 }

@@ -1,3 +1,5 @@
+import '../utils/parse.dart';
+
 class WalletTransactionModel {
   final String id;
   final String type;
@@ -19,7 +21,7 @@ class WalletTransactionModel {
     return WalletTransactionModel(
       id: json['id'] ?? json['_id'] ?? '',
       type: json['type'] ?? '',
-      amount: (json['amount'] ?? 0).toDouble(),
+      amount: parseDouble(json['amount']),
       description: json['description'] ?? '',
       bookingId: json['booking']?.toString(),
       createdAt: json['createdAt'] != null
@@ -43,7 +45,7 @@ class WalletModel {
   factory WalletModel.fromJson(Map<String, dynamic> json) {
     return WalletModel(
       id: json['id'] ?? json['_id'] ?? '',
-      balance: (json['balance'] ?? 0).toDouble(),
+      balance: parseDouble(json['balance']),
       transactions: (json['transactions'] as List?)
               ?.map<WalletTransactionModel>(
                   (e) => WalletTransactionModel.fromJson(e))

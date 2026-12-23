@@ -1,63 +1,78 @@
-const { Booking, Item, Notification, NegotiationEntry, User, Wallet, WalletTransaction } = require('../models');
-const { Op, Sequelize } = require('sequelize');
+const { Booking, Item, Notification, NegotiationEntry, User } = require('../models');
+const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const { uploadToHosting } = require('../services/imageUpload');
+const { DAY, peakUnitsInUse, settleBooking, refundBooking } = require('../services/bookingRules');
+const { HttpError, sendError } = require('../utils/httpError');
+const { round2 } = require('../utils/money');
+const { presentBooking } = require('../utils/present');
 
 const bookingIncludes = [
-  { model: Item, as: 'item', attributes: ['id', 'title', 'images', 'pricePerDay', 'category'] },
+  { model: Item, as: 'item', attributes: ['id', 'title', 'images', 'pricePerDay', 'category'], paranoid: false },
   { model: User, as: 'renter', attributes: ['id', 'name', 'avatar', 'phone'] },
   { model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'phone'] },
 ];
 
+const historyInclude = { model: NegotiationEntry, as: 'negotiationHistory', separate: true, order: [['createdAt', 'ASC']] };
+
+const loadBooking = async (id) => presentBooking(
+  await Booking.findByPk(id, { include: [...bookingIncludes, historyInclude] })
+);
+
+const emit = (req, userId, type) => {
+  const io = req.app.get('io');
+  if (io) io.to(userId).emit('notification', { type });
+};
+
+// Loads and locks a booking the current user is part of.
+const lockBooking = async (req, t, role) => {
+  const mine = { owner: { ownerId: req.user.id }, renter: { renterId: req.user.id } };
+  const booking = await Booking.findOne({
+    where: { id: req.params.id, ...(role ? mine[role] : { [Op.or]: [mine.owner, mine.renter] }) },
+    transaction: t,
+    lock: t.LOCK.UPDATE,
+  });
+  if (!booking) throw new HttpError(404, 'Booking not found');
+  return booking;
+};
+
 exports.createBooking = async (req, res) => {
   try {
-    const { itemId, startDate, endDate, deliveryOption, renterNote, scheduledPickupTime, quantity,
+    const { itemId, deliveryOption = 'pickup', renterNote, scheduledPickupTime, quantity = 1,
       eventDate, renterSize, sizeDetails, alterationRequests } = req.body;
+    const startDate = new Date(req.body.startDate);
+    let endDate = new Date(req.body.endDate);
+    if (endDate < startDate) throw new HttpError(400, 'End date must be after the start date');
+    if (startDate < new Date(Date.now() - DAY)) throw new HttpError(400, 'Start date cannot be in the past');
+    if (endDate - startDate < DAY) endDate = new Date(startDate.getTime() + DAY); // same-day rental counts as one day
 
-    const item = await Item.findByPk(itemId);
-    if (!item) return res.status(404).json({ error: 'Item not found' });
-    if (!item.isAvailable) return res.status(400).json({ error: 'Item is not available' });
-    if (item.ownerId === req.user.id) {
-      return res.status(400).json({ error: 'Cannot rent your own item' });
-    }
+    const booking = await sequelize.transaction(async (t) => {
+      const item = await Item.findByPk(itemId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!item || item.approvalStatus !== 'approved') throw new HttpError(404, 'Item not found');
+      if (!item.isAvailable) throw new HttpError(400, 'Item is not available');
+      if (item.ownerId === req.user.id) throw new HttpError(400, 'Cannot rent your own item');
+      if (deliveryOption !== 'pickup' && !item.deliveryAvailable) throw new HttpError(400, 'This item is pickup only');
 
-    const requestedQty = quantity && quantity > 0 ? quantity : 1;
-    if (requestedQty > item.quantity) {
-      return res.status(400).json({ error: `Only ${item.quantity} available` });
-    }
+      const days = Math.max(1, Math.ceil((endDate - startDate) / DAY));
+      if (item.maxRentalDays && days > item.maxRentalDays) {
+        throw new HttpError(400, `This item can be rented for at most ${item.maxRentalDays} days`);
+      }
+      const free = item.quantity - await peakUnitsInUse({ itemId, startDate, endDate }, t);
+      if (free < quantity) {
+        throw new HttpError(400, free > 0 ? `Only ${free} available for these dates` : 'Item is already booked for these dates');
+      }
 
-    const booking = await sequelize.transaction({
-      isolationLevel: Sequelize.Transaction.ISOLATION_LEVELS.SERIALIZABLE,
-    }, async (t) => {
-      const conflict = await Booking.findOne({
-        where: {
-          itemId,
-          status: { [Op.in]: ['pending', 'accepted', 'active'] },
-          startDate: { [Op.lte]: new Date(endDate) },
-          endDate: { [Op.gte]: new Date(startDate) },
-        },
-        transaction: t,
-      });
-      if (conflict) throw new Error('Item is already booked for these dates');
-
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      const days = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
-      const pricePerDay = parseFloat(item.pricePerDay);
-      const deliveryFee = parseFloat(item.deliveryFee);
-      const secDeposit = parseFloat(item.securityDeposit);
-      const totalPrice = (days * pricePerDay + (deliveryOption === 'delivery' ? deliveryFee : 0)) * requestedQty;
-
+      const deliveryFee = deliveryOption === 'pickup' ? 0 : item.deliveryFee;
       const newBooking = await Booking.create({
         itemId,
         renterId: req.user.id,
         ownerId: item.ownerId,
-        startDate: start,
-        endDate: end,
-        quantity: requestedQty,
-        totalPrice,
-        securityDeposit: secDeposit * requestedQty,
-        deliveryOption: deliveryOption || 'pickup',
+        startDate,
+        endDate,
+        quantity,
+        totalPrice: round2((days * item.pricePerDay + deliveryFee) * quantity),
+        securityDeposit: round2(item.securityDeposit * quantity),
+        deliveryOption,
         renterNote: renterNote || '',
         scheduledPickupTime: scheduledPickupTime ? new Date(scheduledPickupTime) : null,
         eventDate: eventDate ? new Date(eventDate) : null,
@@ -75,261 +90,151 @@ exports.createBooking = async (req, res) => {
         message: `${req.user.name} wants to rent your "${item.title}"`,
         data: { bookingId: newBooking.id, itemId: item.id },
       }, { transaction: t });
-
       return newBooking;
     });
 
-    const io = req.app.get('io');
-    if (io) {
-      io.to(item.ownerId).emit('notification', { type: 'booking_request' });
-    }
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.status(201).json({ booking: result });
+    emit(req, booking.ownerId, 'booking_request');
+    res.status(201).json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.respondToBooking = async (req, res) => {
   try {
     const { status, ownerNote, estimatedDeliveryTime } = req.body;
-    if (!['accepted', 'rejected'].includes(status)) {
-      return res.status(400).json({ error: 'Status must be accepted or rejected' });
-    }
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t, 'owner');
+      if (b.status !== 'pending') throw new HttpError(400, 'Booking already responded to');
+      const item = await Item.findByPk(b.itemId, { transaction: t, lock: t.LOCK.UPDATE, paranoid: false });
 
-    const booking = await Booking.findOne({ where: { id: req.params.id, ownerId: req.user.id } });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (booking.status !== 'pending') return res.status(400).json({ error: 'Booking already responded to' });
-
-    const updates = { status };
-    if (ownerNote) updates.ownerNote = ownerNote;
-    if (estimatedDeliveryTime) updates.estimatedDeliveryTime = estimatedDeliveryTime;
-    await booking.update(updates);
-
-    if (status === 'accepted') {
-      const item = await Item.findByPk(booking.itemId);
-      if (item) {
-        const newQty = Math.max(0, item.quantity - (booking.quantity || 1));
-        await item.update({ quantity: newQty, isAvailable: newQty > 0 });
-      }
-    }
-
-    const item = await Item.findByPk(booking.itemId);
-    const notifType = status === 'accepted' ? 'booking_accepted' : 'booking_rejected';
-    const notifMsg = status === 'accepted'
-      ? `Your rental request for "${item.title}" has been accepted!${estimatedDeliveryTime ? ` Estimated delivery: ${estimatedDeliveryTime}` : ''}`
-      : `Your rental request for "${item.title}" was declined.`;
-
-    const notification = await Notification.create({
-      userId: booking.renterId,
-      type: notifType,
-      title: status === 'accepted' ? 'Request Accepted!' : 'Request Declined',
-      message: notifMsg,
-      data: { bookingId: booking.id, itemId: item.id },
-    });
-
-    if (req.app.get('io')) {
-      req.app.get('io').to(booking.renterId).emit('notification', notification);
-    }
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-};
-
-exports.completeBooking = async (req, res) => {
-  try {
-    const booking = await Booking.findOne({
-      where: {
-        id: req.params.id,
-        [Op.or]: [{ ownerId: req.user.id }, { renterId: req.user.id }],
-      },
-    });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (booking.status !== 'accepted' && booking.status !== 'active') {
-      return res.status(400).json({ error: 'Booking cannot be completed' });
-    }
-
-    await sequelize.transaction(async (t) => {
-      await booking.update({ status: 'completed' }, { transaction: t });
-
-      const completedItem = await Item.findByPk(booking.itemId, { transaction: t });
-      if (completedItem) {
-        const newQty = completedItem.quantity + (booking.quantity || 1);
-        await completedItem.update({ quantity: newQty, isAvailable: true }, { transaction: t });
-      }
-
-      if (booking.paymentStatus === 'paid' && parseFloat(booking.securityDeposit) > 0) {
-        const renterWallet = await Wallet.findOne({
-          where: { userId: booking.renterId },
-          transaction: t,
-          lock: t.LOCK.UPDATE,
-        });
-        if (renterWallet) {
-          const currentBalance = parseFloat(renterWallet.balance);
-          const deposit = parseFloat(booking.securityDeposit);
-          await renterWallet.update({ balance: currentBalance + deposit }, { transaction: t });
-          await WalletTransaction.create({
-            walletId: renterWallet.id,
-            type: 'refund',
-            amount: deposit,
-            description: 'Security deposit returned on rental completion',
-            bookingId: booking.id,
-          }, { transaction: t });
+      if (status === 'accepted') {
+        const used = await peakUnitsInUse({
+          itemId: b.itemId, startDate: b.startDate, endDate: b.endDate, excludeId: b.id,
+        }, t);
+        if (used + b.quantity > item.quantity) {
+          throw new HttpError(400, 'You have already accepted other bookings for these dates');
         }
       }
 
-      const notifyUser = booking.ownerId === req.user.id ? booking.renterId : booking.ownerId;
+      const updates = { status };
+      if (ownerNote) updates.ownerNote = ownerNote;
+      if (estimatedDeliveryTime) updates.estimatedDeliveryTime = estimatedDeliveryTime;
+      await b.update(updates, { transaction: t });
+
+      const accepted = status === 'accepted';
       await Notification.create({
-        userId: notifyUser,
+        userId: b.renterId,
+        type: accepted ? 'booking_accepted' : 'booking_rejected',
+        title: accepted ? 'Request Accepted!' : 'Request Declined',
+        message: accepted
+          ? `Your rental request for "${item.title}" has been accepted!${estimatedDeliveryTime ? ` Estimated delivery: ${estimatedDeliveryTime}` : ''}`
+          : `Your rental request for "${item.title}" was declined.`,
+        data: { bookingId: b.id, itemId: b.itemId },
+      }, { transaction: t });
+      return b;
+    });
+    emit(req, booking.renterId, `booking_${status}`);
+    res.json({ booking: await loadBooking(booking.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+// Only the owner can complete a rental: it confirms the item came back.
+exports.completeBooking = async (req, res) => {
+  try {
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t);
+      if (b.ownerId !== req.user.id) {
+        throw new HttpError(403, 'The owner completes the rental after getting the item back. Use "Return item" instead.');
+      }
+      if (b.status !== 'active' || b.paymentStatus !== 'paid') throw new HttpError(400, 'Booking cannot be completed');
+      const securityDepositStatus = await settleBooking(b, {}, t);
+      await b.update({ status: 'completed', returnStatus: 'returned', securityDepositStatus }, { transaction: t });
+      await Notification.create({
+        userId: b.renterId,
         type: 'booking_completed',
         title: 'Rental Completed',
-        message: 'The rental has been marked as completed.',
-        data: { bookingId: booking.id },
+        message: 'The owner confirmed the return. Your security deposit has been refunded.',
+        data: { bookingId: b.id },
       }, { transaction: t });
+      return b;
     });
-
-    const notifyUser = booking.ownerId === req.user.id ? booking.renterId : booking.ownerId;
-    const io = req.app.get('io');
-    if (io) {
-      io.to(notifyUser).emit('notification', { type: 'booking_completed' });
-    }
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    emit(req, booking.renterId, 'booking_completed');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.cancelBooking = async (req, res) => {
   try {
-    const booking = await Booking.findOne({
-      where: {
-        id: req.params.id,
-        renterId: req.user.id,
-        status: { [Op.in]: ['pending', 'accepted', 'active'] },
-      },
-    });
-    if (!booking) return res.status(404).json({ error: 'Booking not found or cannot cancel' });
-
-    if (booking.deliveryStatus === 'delivered') {
-      return res.status(400).json({ error: 'Cannot cancel after delivery' });
-    }
-
-    const originalStatus = booking.status;
-
-    await sequelize.transaction(async (t) => {
-      if (booking.deliveryStatus === 'out_for_delivery') {
-        const item = await Item.findByPk(booking.itemId, { transaction: t });
-        const deliveryFee = item ? parseFloat(item.deliveryFee) : 0;
-
-        if (booking.paymentStatus === 'paid') {
-          const renterWallet = await Wallet.findOne({
-            where: { userId: req.user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-          });
-          if (renterWallet) {
-            const currentBalance = parseFloat(renterWallet.balance);
-            const refund = parseFloat(booking.totalPrice) + parseFloat(booking.securityDeposit) - deliveryFee;
-            await renterWallet.update({ balance: currentBalance + refund }, { transaction: t });
-            await WalletTransaction.create({
-              walletId: renterWallet.id,
-              type: 'refund',
-              amount: refund,
-              description: `Cancellation refund (delivery fee ₹${deliveryFee} deducted)`,
-              bookingId: booking.id,
-            }, { transaction: t });
-          }
-        }
-        await booking.update({ status: 'cancelled', deliveryStatus: 'none' }, { transaction: t });
-      } else {
-        if (booking.paymentStatus === 'paid') {
-          const renterWallet = await Wallet.findOne({
-            where: { userId: req.user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-          });
-          if (renterWallet) {
-            const currentBalance = parseFloat(renterWallet.balance);
-            const refund = parseFloat(booking.totalPrice) + parseFloat(booking.securityDeposit);
-            await renterWallet.update({ balance: currentBalance + refund }, { transaction: t });
-            await WalletTransaction.create({
-              walletId: renterWallet.id,
-              type: 'refund',
-              amount: refund,
-              description: 'Full cancellation refund',
-              bookingId: booking.id,
-            }, { transaction: t });
-          }
-        }
-        await booking.update({ status: 'cancelled' }, { transaction: t });
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t, 'renter');
+      if (!['pending', 'accepted', 'active'].includes(b.status)) throw new HttpError(400, 'Booking cannot be cancelled');
+      if (b.deliveryStatus === 'delivered' || b.returnStatus !== 'none') {
+        throw new HttpError(400, 'Cannot cancel after receiving the item');
       }
-
-      if (['accepted', 'active'].includes(originalStatus)) {
-        const cancelledItem = await Item.findByPk(booking.itemId, { transaction: t });
-        if (cancelledItem) {
-          const newQty = cancelledItem.quantity + (booking.quantity || 1);
-          await cancelledItem.update({ quantity: newQty, isAvailable: true }, { transaction: t });
-        }
+      const paid = b.paymentStatus === 'paid';
+      if (paid && b.deliveryOption === 'pickup' && b.startDate <= new Date()) {
+        throw new HttpError(400, 'This rental has already started. Return the item instead, or raise a dispute.');
       }
-
+      if (paid) {
+        let feeToOwner = 0;
+        if (b.deliveryStatus === 'out_for_delivery') {
+          const item = await Item.findByPk(b.itemId, { transaction: t, paranoid: false });
+          feeToOwner = item ? round2(item.deliveryFee * b.quantity) : 0;
+        }
+        await refundBooking(b, { feeToOwner }, t);
+      }
+      await b.update({
+        status: 'cancelled', deliveryStatus: 'none', ...(paid ? { securityDepositStatus: 'refunded' } : {}),
+      }, { transaction: t });
       await Notification.create({
-        userId: booking.ownerId,
+        userId: b.ownerId,
         type: 'booking_cancelled',
         title: 'Booking Cancelled',
         message: 'A rental request has been cancelled by the renter.',
-        data: { bookingId: booking.id },
+        data: { bookingId: b.id },
       }, { transaction: t });
+      return b;
     });
-
-    const io = req.app.get('io');
-    if (io) {
-      io.to(booking.ownerId).emit('notification', { type: 'booking_cancelled' });
-    }
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    emit(req, booking.ownerId, 'booking_cancelled');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.updateDeliveryStatus = async (req, res) => {
   try {
     const { deliveryStatus } = req.body;
-    if (!['pending', 'out_for_delivery', 'delivered'].includes(deliveryStatus)) {
-      return res.status(400).json({ error: 'Invalid delivery status' });
-    }
-
-    const booking = await Booking.findOne({ where: { id: req.params.id, ownerId: req.user.id } });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-
-    if (booking.paymentStatus !== 'paid') {
-      return res.status(400).json({ error: 'Payment must be completed before updating delivery status' });
-    }
-
-    await booking.update({ deliveryStatus });
-
-    await Notification.create({
-      userId: booking.renterId,
-      type: 'general',
-      title: 'Delivery Update',
-      message: deliveryStatus === 'out_for_delivery'
-        ? 'Your item is out for delivery!'
-        : deliveryStatus === 'delivered'
-          ? 'Your item has been delivered!'
-          : 'Delivery is being prepared.',
-      data: { bookingId: booking.id },
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t, 'owner');
+      if (b.paymentStatus !== 'paid') throw new HttpError(400, 'Payment must be completed before updating delivery status');
+      if (b.status !== 'active') throw new HttpError(400, 'Booking is not active');
+      if (b.deliveryOption === 'pickup') throw new HttpError(400, 'This booking is for pickup');
+      const steps = ['none', 'pending', 'out_for_delivery', 'delivered'];
+      if (steps.indexOf(deliveryStatus) <= steps.indexOf(b.deliveryStatus)) {
+        throw new HttpError(400, 'Delivery status can only move forward');
+      }
+      await b.update({ deliveryStatus }, { transaction: t });
+      await Notification.create({
+        userId: b.renterId,
+        type: 'general',
+        title: 'Delivery Update',
+        message: deliveryStatus === 'out_for_delivery'
+          ? 'Your item is out for delivery!'
+          : deliveryStatus === 'delivered' ? 'Your item has been delivered!' : 'Delivery is being prepared.',
+        data: { bookingId: b.id },
+      }, { transaction: t });
+      return b;
     });
-
-    res.json({ booking });
+    emit(req, booking.renterId, 'delivery_update');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -348,13 +253,13 @@ exports.getMyBookings = async (req, res) => {
       order: [['createdAt', 'DESC']],
       include: [
         ...bookingIncludes,
-        { model: NegotiationEntry, as: 'negotiationHistory', order: [['createdAt', 'ASC']] },
+        historyInclude,
       ],
     });
 
-    res.json({ bookings });
+    res.json({ bookings: bookings.map(presentBooking) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -366,18 +271,18 @@ exports.getBookingById = async (req, res) => {
         [Op.or]: [{ ownerId: req.user.id }, { renterId: req.user.id }],
       },
       include: [
-        { model: Item, as: 'item' },
+        { model: Item, as: 'item', paranoid: false },
         { model: User, as: 'renter', attributes: ['id', 'name', 'avatar', 'phone', 'latitude', 'longitude', 'locationAddress', 'locationCity'] },
         { model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'phone', 'latitude', 'longitude', 'locationAddress', 'locationCity'] },
-        { model: NegotiationEntry, as: 'negotiationHistory', order: [['createdAt', 'ASC']] },
+        historyInclude,
       ],
     });
 
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
 
-    res.json({ booking });
+    res.json({ booking: presentBooking(booking) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -392,101 +297,64 @@ exports.getItemBookings = async (req, res) => {
       include: [{ model: User, as: 'renter', attributes: ['id', 'name', 'avatar', 'phone'] }],
     });
 
-    res.json({ bookings });
+    res.json({ bookings: bookings.map(presentBooking) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.negotiatePrice = async (req, res) => {
   try {
     const { proposedPrice, message } = req.body;
-    if (!proposedPrice || proposedPrice <= 0) {
-      return res.status(400).json({ error: 'Valid proposed price is required' });
-    }
-
-    const booking = await Booking.findOne({
-      where: {
-        id: req.params.id,
-        [Op.or]: [{ ownerId: req.user.id }, { renterId: req.user.id }],
-      },
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t);
+      if (b.status !== 'pending') throw new HttpError(400, 'Can only negotiate pending bookings');
+      const isOwner = b.ownerId === req.user.id;
+      await b.update({ proposedPrice, negotiationStatus: isOwner ? 'counter' : 'proposed' }, { transaction: t });
+      await NegotiationEntry.create({
+        bookingId: b.id, fromRole: isOwner ? 'owner' : 'renter', amount: proposedPrice, message: message || '',
+      }, { transaction: t });
+      await Notification.create({
+        userId: isOwner ? b.renterId : b.ownerId,
+        type: 'general',
+        title: 'Price Negotiation',
+        message: `${isOwner ? 'The owner' : 'The renter'} proposed ₹${proposedPrice} for this booking.`,
+        data: { bookingId: b.id },
+      }, { transaction: t });
+      return b;
     });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (booking.status !== 'pending') {
-      return res.status(400).json({ error: 'Can only negotiate pending bookings' });
-    }
-
-    const isOwner = booking.ownerId === req.user.id;
-    const fromRole = isOwner ? 'owner' : 'renter';
-
-    await booking.update({
-      proposedPrice,
-      negotiationStatus: isOwner ? 'counter' : 'proposed',
-    });
-
-    await NegotiationEntry.create({
-      bookingId: booking.id,
-      fromRole,
-      amount: proposedPrice,
-      message: message || '',
-    });
-
-    const notifyUser = isOwner ? booking.renterId : booking.ownerId;
-    await Notification.create({
-      userId: notifyUser,
-      type: 'general',
-      title: 'Price Negotiation',
-      message: `${isOwner ? 'The owner' : 'The renter'} proposed ₹${proposedPrice} for this booking.`,
-      data: { bookingId: booking.id },
-    });
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    const history = await NegotiationEntry.findAll({
-      where: { bookingId: booking.id },
-      order: [['createdAt', 'ASC']],
-    });
-    result.dataValues.negotiationHistory = history;
-
-    res.json({ booking: result });
+    emit(req, booking.ownerId === req.user.id ? booking.renterId : booking.ownerId, 'negotiation');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
+// Only the person who received the latest offer can accept it.
 exports.acceptNegotiation = async (req, res) => {
   try {
-    const booking = await Booking.findOne({
-      where: {
-        id: req.params.id,
-        [Op.or]: [{ ownerId: req.user.id }, { renterId: req.user.id }],
-      },
+    const booking = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t);
+      if (b.status !== 'pending') throw new HttpError(400, 'The price can only change while the request is pending');
+      const waitingFor = { proposed: b.ownerId, counter: b.renterId }[b.negotiationStatus];
+      if (!b.proposedPrice || !waitingFor) throw new HttpError(400, 'No price proposal to accept');
+      if (waitingFor !== req.user.id) throw new HttpError(403, 'You cannot accept your own offer');
+      await b.update({
+        negotiationStatus: 'accepted', finalPrice: b.proposedPrice, totalPrice: b.proposedPrice,
+      }, { transaction: t });
+      await Notification.create({
+        userId: b.ownerId === req.user.id ? b.renterId : b.ownerId,
+        type: 'general',
+        title: 'Price Accepted',
+        message: `The negotiated price of ₹${b.proposedPrice} has been accepted!`,
+        data: { bookingId: b.id },
+      }, { transaction: t });
+      return b;
     });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (!booking.proposedPrice) {
-      return res.status(400).json({ error: 'No price proposal to accept' });
-    }
-
-    const proposedPrice = parseFloat(booking.proposedPrice);
-    await booking.update({
-      negotiationStatus: 'accepted',
-      finalPrice: proposedPrice,
-      totalPrice: proposedPrice,
-    });
-
-    const isOwner = booking.ownerId === req.user.id;
-    const notifyUser = isOwner ? booking.renterId : booking.ownerId;
-    await Notification.create({
-      userId: notifyUser,
-      type: 'general',
-      title: 'Price Accepted',
-      message: `The negotiated price of ₹${booking.proposedPrice} has been accepted!`,
-      data: { bookingId: booking.id },
-    });
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    emit(req, booking.ownerId === req.user.id ? booking.renterId : booking.ownerId, 'negotiation');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -519,157 +387,48 @@ exports.updateAlterationStatus = async (req, res) => {
       req.app.get('io').to(booking.renterId).emit('notification', { type: 'alteration_update' });
     }
 
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 // ---- Return Status Update ----
+// Renter starts the return ('pending'). Owner confirms it as 'returned' or
+// 'damaged', which releases the money and closes the booking.
 exports.updateReturnStatus = async (req, res) => {
   try {
-    const { returnStatus, returnNote, depositAction } = req.body;
-    if (!['pending', 'returned', 'damaged'].includes(returnStatus)) {
-      return res.status(400).json({ error: 'Invalid return status' });
-    }
+    const { returnStatus, returnNote, deductionAmount } = req.body;
+    const { booking, notifyUserId } = await sequelize.transaction(async (t) => {
+      const b = await lockBooking(req, t);
+      if (b.status !== 'active' || b.paymentStatus !== 'paid') throw new HttpError(400, 'Booking is not in a returnable state');
+      const isOwner = b.ownerId === req.user.id;
+      if (!isOwner && returnStatus !== 'pending') throw new HttpError(403, 'Only the owner can confirm the return');
+      if (isOwner && returnStatus === 'pending') throw new HttpError(400, 'The renter starts the return');
 
-    // Renter can set to 'pending' (initiate return), owner handles 'returned'/'damaged'
-    const booking = await Booking.findOne({
-      where: {
-        id: req.params.id,
-        [Op.or]: [{ ownerId: req.user.id }, { renterId: req.user.id }],
-      },
-    });
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (!['accepted', 'active', 'completed'].includes(booking.status)) {
-      return res.status(400).json({ error: 'Booking is not in a returnable state' });
-    }
-
-    const isOwner = booking.ownerId === req.user.id;
-    const isRenter = booking.renterId === req.user.id;
-
-    // Renter can only set to 'pending'
-    if (isRenter && returnStatus !== 'pending') {
-      return res.status(400).json({ error: 'Renter can only initiate return (set to pending)' });
-    }
-    // Owner handles 'returned' and 'damaged'
-    if (isOwner && returnStatus === 'pending') {
-      return res.status(400).json({ error: 'Owner cannot set return to pending — renter initiates return' });
-    }
-
-    await sequelize.transaction(async (t) => {
       const updates = { returnStatus, returnNote: returnNote || '' };
-
-      // Handle security deposit based on return condition
-      if (returnStatus === 'returned' && depositAction === 'refund' && booking.securityDepositStatus === 'paid') {
-        updates.securityDepositStatus = 'refunded';
-        const renterWallet = await Wallet.findOne({
-          where: { userId: booking.renterId },
-          transaction: t,
-          lock: t.LOCK.UPDATE,
-        });
-        if (renterWallet) {
-          const currentBalance = parseFloat(renterWallet.balance);
-          const deposit = parseFloat(booking.securityDeposit);
-          await renterWallet.update({ balance: currentBalance + deposit }, { transaction: t });
-          await WalletTransaction.create({
-            walletId: renterWallet.id,
-            type: 'refund',
-            amount: deposit,
-            description: 'Security deposit refunded - item returned in good condition',
-            bookingId: booking.id,
-          }, { transaction: t });
-        }
-      } else if (returnStatus === 'damaged' && booking.securityDepositStatus === 'paid') {
-        const deduction = req.body.deductionAmount ? Math.min(Number(req.body.deductionAmount), parseFloat(booking.securityDeposit)) : parseFloat(booking.securityDeposit);
-        const refundAmount = parseFloat(booking.securityDeposit) - deduction;
-        updates.securityDepositStatus = 'deducted';
-
-        if (refundAmount > 0) {
-          const renterWallet = await Wallet.findOne({
-            where: { userId: booking.renterId },
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-          });
-          if (renterWallet) {
-            const currentBalance = parseFloat(renterWallet.balance);
-            await renterWallet.update({ balance: currentBalance + refundAmount }, { transaction: t });
-            await WalletTransaction.create({
-              walletId: renterWallet.id,
-              type: 'refund',
-              amount: refundAmount,
-              description: `Partial security deposit refund (₹${deduction} deducted for damage)`,
-              bookingId: booking.id,
-            }, { transaction: t });
-          }
-        }
-
-        // Credit deduction to owner
-        let ownerWallet = await Wallet.findOne({
-          where: { userId: booking.ownerId },
-          transaction: t,
-          lock: t.LOCK.UPDATE,
-        });
-        if (!ownerWallet) {
-          ownerWallet = await Wallet.create({ userId: booking.ownerId, balance: 0 }, { transaction: t });
-        }
-        const ownerBalance = parseFloat(ownerWallet.balance);
-        await ownerWallet.update({ balance: ownerBalance + deduction }, { transaction: t });
-        await WalletTransaction.create({
-          walletId: ownerWallet.id,
-          type: 'credit',
-          amount: deduction,
-          description: `Damage deduction from security deposit`,
-          bookingId: booking.id,
-        }, { transaction: t });
-      }
-
-      await booking.update(updates, { transaction: t });
-
-      // Restore item quantity on successful return
-      if (returnStatus === 'returned') {
-        const item = await Item.findByPk(booking.itemId, { transaction: t });
-        if (item) {
-          const newQty = item.quantity + (booking.quantity || 1);
-          await item.update({ quantity: newQty, isAvailable: true }, { transaction: t });
-        }
-        await booking.update({ status: 'completed' }, { transaction: t });
-      }
-
-      // Notification: renter initiates → notify owner. Owner processes → notify renter.
+      let note;
       if (returnStatus === 'pending') {
-        await Notification.create({
-          userId: booking.ownerId,
-          type: 'general',
-          title: 'Return Initiated',
-          message: 'The renter wants to return the item. Please arrange pickup.',
-          data: { bookingId: booking.id },
-        }, { transaction: t });
+        if (b.returnStatus === 'pending') throw new HttpError(400, 'Return already started');
+        note = { title: 'Return Initiated', message: 'The renter wants to return the item. Please check it and confirm the return.' };
       } else {
-        await Notification.create({
-          userId: booking.renterId,
-          type: 'general',
-          title: returnStatus === 'damaged' ? 'Return - Damage Reported' : 'Return Processed',
-          message: returnStatus === 'damaged'
-            ? `Damage was reported on your returned item. ${returnNote || ''}`.trim()
-            : 'Your return has been processed successfully. Security deposit will be refunded.',
-          data: { bookingId: booking.id },
-        }, { transaction: t });
+        const damaged = returnStatus === 'damaged';
+        const deduction = damaged ? Math.min(deductionAmount ?? b.securityDeposit, b.securityDeposit) : 0;
+        updates.securityDepositStatus = await settleBooking(b, { deduction }, t);
+        updates.status = 'completed';
+        note = damaged
+          ? { title: 'Return - Damage Reported', message: `Damage was reported and ₹${round2(deduction)} was deducted from your deposit. ${returnNote || ''} You can raise a dispute if you disagree.`.replace(/\s+/g, ' ') }
+          : { title: 'Return Processed', message: 'Your return is confirmed and your security deposit has been refunded.' };
       }
+      await b.update(updates, { transaction: t });
+      const to = isOwner ? b.renterId : b.ownerId;
+      await Notification.create({ userId: to, type: 'general', ...note, data: { bookingId: b.id } }, { transaction: t });
+      return { booking: b, notifyUserId: to };
     });
-
-    // Socket notification
-    const io = req.app.get('io');
-    if (io) {
-      const notifyUserId = returnStatus === 'pending' ? booking.ownerId : booking.renterId;
-      io.to(notifyUserId).emit('notification', { type: 'return_update' });
-    }
-
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    emit(req, notifyUserId, 'return_update');
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -701,10 +460,9 @@ exports.confirmReceipt = async (req, res) => {
     const io = req.app.get('io');
     if (io) io.to(booking.ownerId).emit('notification', { type: 'receipt_confirmed' });
 
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -738,9 +496,8 @@ exports.requestReturn = async (req, res) => {
     const io = req.app.get('io');
     if (io) io.to(booking.renterId).emit('notification', { type: 'return_requested' });
 
-    const result = await Booking.findByPk(booking.id, { include: bookingIncludes });
-    res.json({ booking: result });
+    res.json({ booking: await loadBooking(booking.id) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };

@@ -11,7 +11,8 @@ class ApiService {
   // Base URL for images hosted on shared hosting
   static const String imageBaseUrl = 'https://rentpe.store/uploads/images';
 
-  String? _token;
+  // Shared by every ApiService, so signing out clears the token everywhere.
+  static String? _token;
 
   Future<String?> get token async {
     if (_token != null) return _token;
@@ -132,7 +133,12 @@ class ApiService {
   }
 
   Map<String, dynamic> _handleResponse(http.Response response) {
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      data = {};
+    }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return data;
     } else {

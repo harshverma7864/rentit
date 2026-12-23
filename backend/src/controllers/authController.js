@@ -2,6 +2,9 @@ const jwt = require('jsonwebtoken');
 const { User, Address, Item, Review, Subscription, Booking, ContactView, SellerApplication } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
+const { sendError, HttpError } = require('../utils/httpError');
+const { publicUser, publicItem } = require('../utils/present');
+const { encryptDocument } = require('../services/kycStorage');
 const { uploadToHosting } = require('../services/imageUpload');
 const firebaseAdmin = require('../services/firebase');
 
@@ -23,7 +26,7 @@ exports.register = async (req, res) => {
     const token = generateToken(user.id);
     res.status(201).json({ user, token });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -32,22 +35,26 @@ exports.login = async (req, res) => {
     const { email, password } = req.body;
 
     const user = await User.findOne({ where: { email: email.toLowerCase().trim() } });
-    if (!user || !(await user.comparePassword(password))) {
+    if (!user || !user.password || !(await user.comparePassword(password))) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
     const token = generateToken(user.id);
     res.json({ user, token });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.getProfile = async (req, res) => {
-  const user = await User.findByPk(req.user.id, {
-    include: [{ model: Address, as: 'addresses', order: [['isDefault', 'DESC']] }],
-  });
-  res.json({ user });
+  try {
+    const user = await User.findByPk(req.user.id, {
+      include: [{ model: Address, as: 'addresses', separate: true, order: [['isDefault', 'DESC'], ['createdAt', 'ASC']] }],
+    });
+    res.json({ user });
+  } catch (error) {
+    sendError(res, error);
+  }
 };
 
 exports.updateProfile = async (req, res) => {
@@ -60,6 +67,10 @@ exports.updateProfile = async (req, res) => {
       }
     }
 
+    if (updates.email !== undefined) updates.email = updates.email.toLowerCase().trim() || null;
+    // A new number has not been verified by OTP yet.
+    if (updates.phone !== undefined && updates.phone !== req.user.phone) updates.isVerified = false;
+
     if (req.file) {
       const filename = await uploadToHosting(req.file.buffer, req.file.originalname, req.file.mimetype, `avatars/${req.user.id}`);
       updates.avatar = filename;
@@ -71,7 +82,7 @@ exports.updateProfile = async (req, res) => {
     });
     res.json({ user });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -90,61 +101,60 @@ exports.updateLocation = async (req, res) => {
     const user = await User.findByPk(req.user.id);
     res.json({ user });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
+const getSubscription = async (userId, t) => {
+  const [sub] = await Subscription.findOrCreate({ where: { userId }, defaults: { userId }, transaction: t });
+  const active = !sub.expiresAt || sub.expiresAt > new Date();
+  return { sub, isPremium: sub.plan === 'premium' && active };
+};
+
+// Opening a profile is free. The phone number stays locked until it is unlocked
+// with POST /user/:id/contact, which uses one contact view.
 exports.getPublicProfile = async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.id, {
-      include: [{ model: Address, as: 'addresses' }],
-    });
+    const user = await User.findByPk(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    let contactLocked = false;
-    if (req.user && req.user.id !== req.params.id) {
-      let sub = await Subscription.findOne({ where: { userId: req.user.id } });
-      if (!sub) {
-        sub = await Subscription.create({ userId: req.user.id });
-      }
-      const isPremium = sub.plan === 'premium' && (!sub.expiresAt || sub.expiresAt > new Date());
-      const isBasic = sub.plan === 'basic' && (!sub.expiresAt || sub.expiresAt > new Date());
-      const alreadyViewed = await ContactView.findOne({
-        where: { subscriptionId: sub.id, viewedUserId: req.params.id },
-      });
-
-      if (!alreadyViewed && !isPremium) {
-        if (sub.freeContactViewsRemaining > 0 || isBasic) {
-          if (sub.plan === 'free') {
-            await sub.update({ freeContactViewsRemaining: sub.freeContactViewsRemaining - 1 });
-          }
-          await ContactView.create({ subscriptionId: sub.id, viewedUserId: req.params.id });
-        } else {
-          contactLocked = true;
-        }
-      } else if (!alreadyViewed && !isPremium && sub.freeContactViewsRemaining <= 0) {
-        contactLocked = true;
-      }
-    }
-
-    const userObj = user.toJSON();
-    if (contactLocked) {
-      delete userObj.phone;
-      userObj.contactLocked = true;
-    } else {
-      userObj.contactLocked = false;
-    }
+    const { sub, isPremium } = await getSubscription(req.user.id);
+    const viewed = await ContactView.count({ where: { subscriptionId: sub.id, viewedUserId: user.id } });
+    const unlocked = user.id === req.user.id || isPremium || viewed > 0;
 
     const [itemCount, completedBookings] = await Promise.all([
-      Item.count({ where: { ownerId: req.params.id } }),
-      Booking.count({ where: { ownerId: req.params.id, status: 'completed' } }),
+      Item.count({ where: { ownerId: user.id, approvalStatus: 'approved' } }),
+      Booking.count({ where: { ownerId: user.id, status: 'completed' } }),
     ]);
-    userObj.itemCount = itemCount;
-    userObj.completedBookings = completedBookings;
-
-    res.json({ user: userObj });
+    res.json({
+      user: {
+        ...publicUser(user), ...(unlocked ? { phone: user.phone } : {}), contactLocked: !unlocked, itemCount, completedBookings,
+      },
+      contactViewsRemaining: isPremium ? -1 : Math.max(0, sub.freeContactViewsRemaining),
+    });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
+  }
+};
+
+exports.unlockContact = async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) throw new HttpError(404, 'User not found');
+    const remaining = await sequelize.transaction(async (t) => {
+      const { sub, isPremium } = await getSubscription(req.user.id, t);
+      await sub.reload({ transaction: t, lock: t.LOCK.UPDATE });
+      if (isPremium || user.id === req.user.id) return -1;
+      const viewed = await ContactView.count({ where: { subscriptionId: sub.id, viewedUserId: user.id }, transaction: t });
+      if (viewed) return sub.freeContactViewsRemaining;
+      if (sub.freeContactViewsRemaining <= 0) throw new HttpError(403, 'No contact views left. Upgrade your plan to see more contacts.');
+      await sub.update({ freeContactViewsRemaining: sub.freeContactViewsRemaining - 1 }, { transaction: t });
+      await ContactView.create({ subscriptionId: sub.id, viewedUserId: user.id }, { transaction: t });
+      return sub.freeContactViewsRemaining;
+    });
+    res.json({ phone: user.phone, contactViewsRemaining: remaining });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 
@@ -182,7 +192,7 @@ exports.addAddress = async (req, res) => {
     const addresses = await Address.findAll({ where: { userId: req.user.id } });
     res.status(201).json({ addresses });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -208,7 +218,7 @@ exports.updateAddress = async (req, res) => {
     const addresses = await Address.findAll({ where: { userId: req.user.id } });
     res.json({ addresses });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -228,7 +238,7 @@ exports.deleteAddress = async (req, res) => {
     const addresses = await Address.findAll({ where: { userId: req.user.id } });
     res.json({ addresses });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -243,11 +253,17 @@ exports.setDefaultAddress = async (req, res) => {
     const addresses = await Address.findAll({ where: { userId: req.user.id } });
     res.json({ addresses });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 // ---- Seller KYC Application ----
+
+const KYC_FIELDS = ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'];
+
+const applicationStatus = (a) => a && {
+  id: a.id, status: a.status, rejectionReason: a.rejectionReason, createdAt: a.createdAt, reviewedAt: a.reviewedAt,
+};
 
 exports.submitSellerApplication = async (req, res) => {
   try {
@@ -256,18 +272,13 @@ exports.submitSellerApplication = async (req, res) => {
     }
 
     // Check for existing application
-    const existing = await SellerApplication.findOne({ where: { userId: req.user.id } });
+    const existing = await SellerApplication.findOne({ where: { userId: req.user.id }, attributes: { exclude: KYC_FIELDS } });
     if (existing && ['pending', 'approved'].includes(existing.status)) {
       return res.status(400).json({ error: 'You already have a pending or approved seller application' });
     }
 
-    // Upload KYC images
-    const folder = `kyc/${req.user.id}`;
-    const filenames = [];
-    for (const file of req.files) {
-      const filename = await uploadToHosting(file.buffer, file.originalname, file.mimetype, folder);
-      filenames.push(filename);
-    }
+    // Encrypted in the database, never on the public image host
+    const filenames = req.files.map(file => encryptDocument(file.buffer));
 
     if (existing && existing.status === 'rejected') {
       // Allow resubmission
@@ -281,7 +292,7 @@ exports.submitSellerApplication = async (req, res) => {
         reviewedBy: null,
         reviewedAt: null,
       });
-      return res.json({ application: existing });
+      return res.json({ application: applicationStatus(existing) });
     }
 
     const application = await SellerApplication.create({
@@ -292,31 +303,31 @@ exports.submitSellerApplication = async (req, res) => {
       panBack: filenames[3],
     });
 
-    res.status(201).json({ application });
+    res.status(201).json({ application: applicationStatus(application) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.getSellerApplication = async (req, res) => {
   try {
-    const application = await SellerApplication.findOne({ where: { userId: req.user.id } });
-    res.json({ application: application || null });
+    const application = await SellerApplication.findOne({ where: { userId: req.user.id }, attributes: { exclude: KYC_FIELDS } });
+    res.json({ application: applicationStatus(application) || null });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.getUserItems = async (req, res) => {
   try {
     const items = await Item.findAll({
-      where: { ownerId: req.params.id, isAvailable: true },
+      where: { ownerId: req.params.id, isAvailable: true, approvalStatus: 'approved' },
       order: [['isBoosted', 'DESC'], ['createdAt', 'DESC']],
       include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'rating'] }],
     });
-    res.json({ items });
+    res.json({ items: items.map(publicItem) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -329,7 +340,7 @@ exports.getUserReviews = async (req, res) => {
     });
     res.json({ reviews });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -350,32 +361,29 @@ exports.firebaseAuth = async (req, res) => {
       return res.status(400).json({ error: 'Phone number not found in token' });
     }
 
-    // Check if user exists by firebaseUid or phone
-    let user = await User.findOne({
-      where: {
-        [Op.or]: [
-          { firebaseUid: uid },
-          { phone: phone_number },
-        ],
-      },
-      include: [{ model: Address, as: 'addresses' }],
-    });
+    // Match on the Firebase account first, then on a phone number.
+    const include = [{ model: Address, as: 'addresses' }];
+    let user = await User.findOne({ where: { firebaseUid: uid }, include });
+    if (!user) {
+      // Email sign-ups store the number as typed, usually without +91.
+      const numbers = [phone_number];
+      if (phone_number.startsWith('+91')) numbers.push(phone_number.slice(3), `0${phone_number.slice(3)}`, phone_number.slice(1));
+      user = await User.findOne({ where: { phone: { [Op.in]: numbers } }, include });
+      if (user && user.password && !user.isVerified) {
+        // Anyone can type a number at email sign-up. Linking it here would let that
+        // person into the real owner's account, so they must prove the password first.
+        return res.status(409).json({
+          error: 'This number is on an account that uses email and password. Sign in with your email instead.',
+          code: 'USE_EMAIL_LOGIN',
+        });
+      }
+    }
 
     let isNewUser = false;
-
     if (user) {
-      // Existing user — update firebaseUid if not set
-      if (!user.firebaseUid) {
-        await user.update({ firebaseUid: uid, isVerified: true });
-      }
+      if (!user.firebaseUid) await user.update({ firebaseUid: uid, isVerified: true });
     } else {
-      // New user — create account
-      user = await User.create({
-        name: name || '',
-        phone: phone_number,
-        firebaseUid: uid,
-        isVerified: true,
-      });
+      user = await User.create({ name: name || '', phone: phone_number, firebaseUid: uid, isVerified: true });
       isNewUser = true;
     }
 
@@ -388,6 +396,6 @@ exports.firebaseAuth = async (req, res) => {
     if (error.code === 'auth/argument-error') {
       return res.status(400).json({ error: 'Invalid Firebase token' });
     }
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };

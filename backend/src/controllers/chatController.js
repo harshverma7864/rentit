@@ -32,6 +32,9 @@ exports.getOrCreateChat = async (req, res) => {
     const { userId, itemId, bookingId } = req.body;
     if (!userId) return res.status(400).json({ error: 'userId is required' });
 
+    if (userId === req.user.id) return res.status(400).json({ error: 'You cannot chat with yourself' });
+    if (!(await User.findByPk(userId, { attributes: ['id'] }))) return res.status(404).json({ error: 'User not found' });
+
     const participantIds = [req.user.id, userId].sort();
 
     // Find existing chat between these two users (optionally for a specific item)

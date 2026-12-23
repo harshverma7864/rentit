@@ -1,11 +1,5 @@
 const { z } = require('zod');
 
-const addMoneySchema = z.object({
-  body: z.object({
-    amount: z.number().positive(),
-  }),
-});
-
 const payForBookingSchema = z.object({
   body: z.object({
     bookingId: z.string().uuid(),
@@ -14,7 +8,7 @@ const payForBookingSchema = z.object({
 
 const createOrderSchema = z.object({
   body: z.object({
-    amount: z.number().positive(),
+    amount: z.number().min(1).max(100000),
   }),
 });
 
@@ -26,17 +20,8 @@ const verifyPaymentSchema = z.object({
   }),
 });
 
-const requestRefundSchema = z.object({
-  body: z.object({
-    bookingId: z.string().uuid(),
-    reason: z.string().optional(),
-  }),
-});
-
 module.exports = {
-  addMoneySchema,
   payForBookingSchema,
   createOrderSchema,
   verifyPaymentSchema,
-  requestRefundSchema,
 };

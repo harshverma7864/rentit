@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../theme/app_theme.dart';
 import '../providers/notification_provider.dart';
+import '../providers/auth_provider.dart';
 import '../providers/chat_provider.dart';
 import 'home/home_screen.dart';
 import 'bookings/bookings_screen.dart';
 import 'profile/profile_screen.dart';
 import 'items/create_item_screen.dart';
+import 'profile/seller_application_screen.dart';
 import 'chat/chats_list_screen.dart';
 
 class MainNavScreen extends StatefulWidget {
@@ -28,13 +31,25 @@ class _MainNavScreenState extends State<MainNavScreen> {
     ProfileScreen(),
   ];
 
+  Timer? _pollTimer;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<NotificationProvider>().fetchUnreadCount();
-      context.read<ChatProvider>().fetchUnreadCount();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshCounts());
+    _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshCounts());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _refreshCounts() {
+    if (!mounted) return;
+    context.read<NotificationProvider>().fetchUnreadCount();
+    context.read<ChatProvider>().fetchUnreadCount();
   }
 
   @override
@@ -61,9 +76,12 @@ class _MainNavScreenState extends State<MainNavScreen> {
         ),
         child: FloatingActionButton(
           onPressed: () {
+            final canList = context.read<AuthProvider>().user?.canList ?? false;
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const CreateItemScreen()),
+              MaterialPageRoute(
+                builder: (_) => canList ? const CreateItemScreen() : const SellerApplicationScreen(),
+              ),
             );
           },
           backgroundColor: Colors.transparent,

@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_widgets.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/wallet_provider.dart';
 
 class WalletScreen extends StatefulWidget {
@@ -14,12 +16,68 @@ class WalletScreen extends StatefulWidget {
 }
 
 class _WalletScreenState extends State<WalletScreen> {
+  late final Razorpay _razorpay;
+
   @override
   void initState() {
     super.initState();
+    _razorpay = Razorpay()
+      ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaymentSuccess)
+      ..on(Razorpay.EVENT_PAYMENT_ERROR, _onPaymentError);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<WalletProvider>().fetchWallet();
     });
+  }
+
+  @override
+  void dispose() {
+    _razorpay.clear();
+    super.dispose();
+  }
+
+  void _showMessage(String text, {required bool success}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: success ? AppTheme.success : AppTheme.error,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Future<void> _startPayment(double amount) async {
+    final wallet = context.read<WalletProvider>();
+    final user = context.read<AuthProvider>().user;
+    final order = await wallet.createOrder(amount);
+    if (order == null) {
+      _showMessage(wallet.error ?? 'Could not start the payment', success: false);
+      return;
+    }
+    _razorpay.open({
+      'key': order['keyId'],
+      'order_id': order['orderId'],
+      'amount': order['amount'],
+      'currency': order['currency'],
+      'name': 'RentPe',
+      'description': 'Add money to wallet',
+      'prefill': {'contact': user?.phone ?? '', 'email': user?.email ?? ''},
+    });
+  }
+
+  Future<void> _onPaymentSuccess(PaymentSuccessResponse response) async {
+    final wallet = context.read<WalletProvider>();
+    final success = await wallet.verifyPayment(
+      orderId: response.orderId ?? '',
+      paymentId: response.paymentId ?? '',
+      signature: response.signature ?? '',
+    );
+    _showMessage(success ? 'Money added to your wallet' : wallet.error ?? 'Could not confirm the payment', success: success);
+  }
+
+  void _onPaymentError(PaymentFailureResponse response) {
+    _showMessage('Payment was not completed. No money was added.', success: false);
   }
 
   void _showAddMoneyDialog() {
@@ -45,27 +103,14 @@ class _WalletScreenState extends State<WalletScreen> {
                 style: TextStyle(color: AppTheme.textSecondary)),
           ),
           ElevatedButton(
-            onPressed: () async {
+            onPressed: () {
               final amount = double.tryParse(amountCtrl.text);
-              if (amount != null && amount > 0) {
-                Navigator.pop(ctx);
-                final success =
-                    await context.read<WalletProvider>().addMoney(amount);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(success
-                          ? '₹${amount.toInt()} added to wallet'
-                          : 'Failed to add money'),
-                      backgroundColor:
-                          success ? AppTheme.success : AppTheme.error,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                  );
-                }
+              if (amount == null || amount < 1 || amount > 100000) {
+                _showMessage('Enter an amount from ₹1 to ₹1,00,000', success: false);
+                return;
               }
+              Navigator.pop(ctx);
+              _startPayment(amount);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primaryBlue,

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import '../models/user_model.dart';
 import '../services/api_service.dart';
@@ -185,8 +184,8 @@ class AuthProvider extends ChangeNotifier {
       _user = UserModel.fromJson(data['user']);
       _connectSocket();
       notifyListeners();
-    } catch (e) {
-      await logout();
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) await logout();
     }
   }
 
@@ -243,26 +242,32 @@ class AuthProvider extends ChangeNotifier {
     _socket.disconnect();
     await _api.clearToken();
     _user = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
     notifyListeners();
   }
 
-  void _connectSocket() {
-    if (_user != null) {
-      _socket.connect(_user!.id);
-    }
+  Future<void> _connectSocket() async {
+    final token = await _api.token;
+    if (_user != null && token != null) _socket.connect(token);
   }
 
   SocketService get socketService => _socket;
 
   // ---- Become Seller ----
 
-  Future<bool> becomeSeller() async {
+  /// Returns null when the user has never applied.
+  Future<Map<String, dynamic>?> fetchSellerApplication() async {
+    final data = await _api.get('/auth/seller-application');
+    final application = data['application'] as Map<String, dynamic>?;
+    if (application?['status'] == 'approved' && _user?.canList != true) {
+      await fetchProfile();
+    }
+    return application;
+  }
+
+  /// Images in order: Aadhaar front, Aadhaar back, PAN front, PAN back.
+  Future<bool> submitSellerApplication(List<String> imagePaths) async {
     try {
-      final data = await _api.patch('/auth/become-seller', body: {});
-      _user = UserModel.fromJson(data['user']);
-      notifyListeners();
+      await _api.multipartPost('/auth/seller-application', fields: {}, filePaths: imagePaths);
       return true;
     } catch (e) {
       _error = e.toString();

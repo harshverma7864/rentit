@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'seller_application_screen.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
@@ -350,51 +351,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ),
-                if (user != null && !user.isSeller)
+                if (user != null && !user.canList)
                   _MenuItem(
                     icon: Icons.storefront_rounded,
                     label: 'Become a Seller',
-                    subtitle: 'Start listing items to sell',
+                    subtitle: 'Verify your ID to list items',
                     color: AppTheme.success,
-                    onTap: () async {
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          backgroundColor: AppTheme.primaryDeep,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                          title: Text('Become a Seller', style: TextStyle(color: AppTheme.textPrimary)),
-                          content: Text(
-                            'Enable seller mode to list items on the marketplace. You can always list items for rent or sale.',
-                            style: TextStyle(color: AppTheme.textSecondary),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: Text('Cancel', style: TextStyle(color: AppTheme.textSecondary)),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => Navigator.pop(ctx, true),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.success,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              child: const Text('Enable'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirm == true) {
-                        await auth.becomeSeller();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Seller mode enabled!'),
-                              backgroundColor: AppTheme.success,
-                            ),
-                          );
-                        }
-                      }
-                    },
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SellerApplicationScreen(),
+                      ),
+                    ),
                   ),
                 _MenuItem(
                   icon: Icons.logout_rounded,
@@ -529,9 +497,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    item.isAvailable
-                                        ? 'Active'
-                                        : 'Inactive',
+                                    item.approvalStatus == 'pending_approval'
+                                        ? 'In review'
+                                        : item.approvalStatus == 'rejected'
+                                            ? 'Rejected'
+                                            : item.isAvailable
+                                                ? 'Active'
+                                                : 'Inactive',
                                     style: TextStyle(
                                       fontSize: 11,
                                       color: item.isAvailable

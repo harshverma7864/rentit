@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
+const { moneyColumn } = require('../utils/money');
 
 const Wallet = sequelize.define('Wallet', {
   id: {
@@ -12,10 +13,7 @@ const Wallet = sequelize.define('Wallet', {
     allowNull: false,
     unique: true,
   },
-  balance: {
-    type: DataTypes.DECIMAL(10, 2),
-    defaultValue: 0,
-  },
+  balance: moneyColumn('balance', { defaultValue: 0 }),
 }, {
   tableName: 'wallets',
   underscored: true,

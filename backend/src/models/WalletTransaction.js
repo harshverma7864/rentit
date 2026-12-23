@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
+const { moneyColumn } = require('../utils/money');
 
 const WalletTransaction = sequelize.define('WalletTransaction', {
   id: {
@@ -18,10 +19,7 @@ const WalletTransaction = sequelize.define('WalletTransaction', {
       isIn: [['credit', 'debit', 'refund', 'payment']],
     },
   },
-  amount: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
+  amount: moneyColumn('amount', { allowNull: false }),
   description: {
     type: DataTypes.TEXT,
     defaultValue: '',

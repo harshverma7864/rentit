@@ -152,6 +152,45 @@ class BookingProvider extends ChangeNotifier {
     }
   }
 
+  /// Renter starts a return with 'pending'. Owner confirms with 'returned' or 'damaged'.
+  Future<bool> updateReturnStatus(String id, String returnStatus, {String? note, double? deduction}) async {
+    try {
+      await _api.patch('/bookings/$id/return-status', body: {
+        'returnStatus': returnStatus,
+        if (note != null && note.isNotEmpty) 'returnNote': note,
+        if (deduction != null) 'deductionAmount': deduction,
+      });
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> confirmReceipt(String id, String imagePath) async {
+    try {
+      await _api.multipartPatch('/bookings/$id/confirm-receipt',
+          fields: {}, filePaths: [imagePath], fileField: 'image');
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> requestReturn(String id) async {
+    try {
+      await _api.patch('/bookings/$id/request-return', body: {});
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<BookingModel?> fetchBookingById(String id) async {
     try {
       final data = await _api.get('/bookings/$id');

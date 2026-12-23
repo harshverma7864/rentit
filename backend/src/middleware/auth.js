@@ -23,4 +23,17 @@ const auth = async (req, res, next) => {
   }
 };
 
+// For public routes that show more to a signed-in user. Never rejects.
+const optionalAuth = async (req, res, next) => {
+  try {
+    const header = req.header('Authorization') || '';
+    if (header.startsWith('Bearer ')) {
+      const { userId } = jwt.verify(header.slice(7), process.env.JWT_SECRET);
+      req.user = await User.findByPk(userId, { attributes: ['id', 'name', 'role'] });
+    }
+  } catch (_) { /* treat as signed out */ }
+  next();
+};
+
 module.exports = auth;
+module.exports.optionalAuth = optionalAuth;

@@ -30,13 +30,34 @@ class WalletProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> addMoney(double amount) async {
+  /// Starts a Razorpay payment. Returns the checkout details, or null on failure.
+  Future<Map<String, dynamic>?> createOrder(double amount) async {
+    _error = null;
+    try {
+      return await _api.post('/wallet/create-order', body: {'amount': amount});
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Confirms a finished payment with the server, which then credits the wallet.
+  Future<bool> verifyPayment({
+    required String orderId,
+    required String paymentId,
+    required String signature,
+  }) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
 
     try {
-      final data = await _api.post('/wallet/add', body: {'amount': amount});
+      final data = await _api.post('/wallet/verify-payment', body: {
+        'razorpay_order_id': orderId,
+        'razorpay_payment_id': paymentId,
+        'razorpay_signature': signature,
+      });
       _wallet = WalletModel.fromJson(data['wallet']);
       _isLoading = false;
       notifyListeners();
@@ -56,27 +77,6 @@ class WalletProvider extends ChangeNotifier {
 
     try {
       final data = await _api.post('/wallet/pay', body: {'bookingId': bookingId});
-      _wallet = WalletModel.fromJson(data['wallet']);
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _error = e.toString();
-      _isLoading = false;
-      notifyListeners();
-      return false;
-    }
-  }
-
-  Future<bool> requestRefund(String bookingId, {String? reason}) async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
-
-    try {
-      final body = <String, dynamic>{'bookingId': bookingId};
-      if (reason != null) body['reason'] = reason;
-      final data = await _api.post('/wallet/refund', body: body);
       _wallet = WalletModel.fromJson(data['wallet']);
       _isLoading = false;
       notifyListeners();

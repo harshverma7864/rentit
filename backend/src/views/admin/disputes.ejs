@@ -42,7 +42,7 @@
           <% if (d.images && d.images.length > 0) { %>
             <div class="doc-images">
               <% d.images.forEach(function(img) { %>
-                <img class="doc-preview" src="https://rentpe.store/uploads/images/<%= img %>" alt="Evidence">
+                <img class="doc-preview" src="https://rentpe.store/uploads/images/disputes/<%= d.bookingId %>/<%= img %>" alt="Evidence">
               <% }); %>
             </div>
           <% } else { %>—<% } %>

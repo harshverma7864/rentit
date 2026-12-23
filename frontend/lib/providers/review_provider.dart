@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/review_model.dart';
 import '../services/api_service.dart';
+import '../utils/parse.dart';
 
 class ReviewProvider extends ChangeNotifier {
   final ApiService _api = ApiService();
@@ -69,7 +70,7 @@ class ReviewProvider extends ChangeNotifier {
       _itemReviews = (data['reviews'] as List)
           .map<ReviewModel>((e) => ReviewModel.fromJson(e))
           .toList();
-      _avgRating = (data['avgRating'] ?? 0).toDouble();
+      _avgRating = parseDouble(data['avgRating']);
       _totalReviews = data['totalReviews'] ?? 0;
       _isLoading = false;
       notifyListeners();

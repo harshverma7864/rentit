@@ -1,17 +1,19 @@
 const { z } = require('zod');
 
+const dateString = z.string().refine(v => !Number.isNaN(Date.parse(v)), 'Must be a valid date');
+
 const createBookingSchema = z.object({
   body: z.object({
     itemId: z.string().uuid(),
-    startDate: z.string(),
-    endDate: z.string(),
-    deliveryOption: z.string().optional(),
-    renterNote: z.string().optional(),
+    startDate: dateString,
+    endDate: dateString,
+    deliveryOption: z.enum(['pickup', 'delivery', 'in_app_delivery']).optional(),
+    renterNote: z.string().max(2000).optional(),
     quantity: z.number().int().positive().optional(),
-    scheduledPickupTime: z.string().optional(),
-    eventDate: z.string().optional(),
+    scheduledPickupTime: dateString.optional(),
+    eventDate: dateString.optional(),
     renterSize: z.string().optional(),
-    sizeDetails: z.record(z.any()).optional(),
+    sizeDetails: z.record(z.string(), z.any()).optional(),
     alterationRequests: z.string().optional(),
   }),
 });
@@ -26,7 +28,7 @@ const respondBookingSchema = z.object({
 
 const negotiateSchema = z.object({
   body: z.object({
-    proposedPrice: z.number().positive(),
+    proposedPrice: z.number().positive().max(10000000),
     message: z.string().optional(),
   }),
 });
@@ -42,7 +44,7 @@ const returnStatusSchema = z.object({
     returnStatus: z.enum(['pending', 'returned', 'damaged']),
     returnNote: z.string().optional(),
     depositAction: z.string().optional(),
-    deductionAmount: z.number().optional(),
+    deductionAmount: z.number().nonnegative().optional(),
   }),
 });
 

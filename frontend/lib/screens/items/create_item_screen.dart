@@ -176,12 +176,18 @@ class _CreateItemScreenState extends State<CreateItemScreen> {
       },
     };
 
-    final success = await context.read<ItemProvider>().createItem(data, imagePaths: _imagePaths);
-    if (success && mounted) {
+    final provider = context.read<ItemProvider>();
+    final success = await provider.createItem(data, imagePaths: _imagePaths);
+    if (!mounted) return;
+    if (!success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(provider.error ?? 'Could not list the item'), backgroundColor: AppTheme.error),
+      );
+    } else {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Item listed successfully!'),
+          content: const Text('Sent for review. It goes live once approved.'),
           backgroundColor: AppTheme.success,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

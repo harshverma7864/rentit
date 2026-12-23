@@ -1,7 +1,8 @@
 const { User, Item, Booking, SellerApplication, Dispute, Notification, Wallet, WalletTransaction, Subscription } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
-const bcrypt = require('bcryptjs');
+const { applyToWallet } = require('../services/wallet');
+const { sendError } = require('../utils/httpError');
 
 // ---- Dashboard ----
 exports.getDashboard = async (req, res) => {
@@ -100,6 +101,7 @@ exports.getSellerApplications = async (req, res) => {
     const offset = (Number(page) - 1) * Number(limit);
     const { rows: applications, count: total } = await SellerApplication.findAndCountAll({
       where: { status },
+      attributes: { exclude: ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'] },
       order: [['createdAt', 'DESC']],
       offset,
       limit: Number(limit),
@@ -113,7 +115,7 @@ exports.getSellerApplications = async (req, res) => {
 
 exports.approveSellerApplication = async (req, res) => {
   try {
-    const app = await SellerApplication.findByPk(req.params.id);
+    const app = await SellerApplication.findByPk(req.params.id, { attributes: { exclude: ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'] } });
     if (!app) return res.status(404).json({ error: 'Application not found' });
     if (app.status !== 'pending') {
       return res.status(400).json({ error: 'Application is not pending' });
@@ -136,7 +138,7 @@ exports.approveSellerApplication = async (req, res) => {
 exports.rejectSellerApplication = async (req, res) => {
   try {
     const { rejectionReason } = req.body;
-    const app = await SellerApplication.findByPk(req.params.id);
+    const app = await SellerApplication.findByPk(req.params.id, { attributes: { exclude: ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'] } });
     if (!app) return res.status(404).json({ error: 'Application not found' });
     if (app.status !== 'pending') {
       return res.status(400).json({ error: 'Application is not pending' });
@@ -355,7 +357,7 @@ exports.getUserDetail = async (req, res) => {
       attributes: { exclude: ['password'] },
       include: [
         { model: Address, as: 'addresses' },
-        { model: SellerApp, as: 'sellerApplication' },
+        { model: SellerApp, as: 'sellerApplication', attributes: { exclude: ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'] } },
         { model: Wallet, as: 'wallet' },
         { model: Subscription, as: 'subscription' },
       ],
@@ -444,30 +446,16 @@ exports.updateBookingStatus = async (req, res) => {
 // Credit/debit any user's wallet (superadmin)
 exports.adjustWallet = async (req, res) => {
   try {
-    const { userId, amount, type, description } = req.body;
-    if (!userId || !amount || !type) {
-      return res.status(400).json({ error: 'userId, amount, and type are required' });
+    const { userId, type, description } = req.body;
+    const amount = Number(req.body.amount);
+    if (!userId || !(amount > 0) || !['credit', 'debit'].includes(type)) {
+      return res.status(400).json({ error: 'userId, a positive amount, and type (credit or debit) are required' });
     }
-
-    let wallet = await Wallet.findOne({ where: { userId } });
-    if (!wallet) {
-      wallet = await Wallet.create({ userId, balance: 0 });
-    }
-
-    const currentBalance = parseFloat(wallet.balance);
-    const adjustAmount = parseFloat(amount);
-    const newBalance = type === 'credit' ? currentBalance + adjustAmount : currentBalance - adjustAmount;
-
-    await wallet.update({ balance: newBalance });
-    await WalletTransaction.create({
-      walletId: wallet.id,
-      type,
-      amount: adjustAmount,
-      description: description || `Admin ${type} adjustment`,
-    });
-
-    res.json({ wallet, newBalance });
+    const wallet = await sequelize.transaction(t => applyToWallet({
+      userId, amount: type === 'credit' ? amount : -amount, type, description: description || `Admin ${type}`,
+    }, t));
+    res.json({ wallet });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };

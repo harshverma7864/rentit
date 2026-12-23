@@ -24,6 +24,12 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose photos for your listings, profile, ID check and disputes.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo of an item when you receive it.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Find items near you and set the location of your listings.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

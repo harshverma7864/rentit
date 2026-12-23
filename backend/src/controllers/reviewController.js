@@ -1,5 +1,10 @@
 const { Review, Booking, User, Item } = require('../models');
-const { Op } = require('sequelize');
+
+const refreshRating = async (userId) => {
+  const reviews = await Review.findAll({ where: { revieweeId: userId }, attributes: ['rating'] });
+  const avg = reviews.length ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length : 0;
+  await User.update({ rating: Math.round(avg * 10) / 10, totalRatings: reviews.length }, { where: { id: userId } });
+};
 
 exports.createReview = async (req, res) => {
   try {
@@ -39,12 +44,7 @@ exports.createReview = async (req, res) => {
     });
 
     // Update average rating
-    const allReviews = await Review.findAll({ where: { revieweeId } });
-    const avgRating = allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
-    await User.update(
-      { rating: Math.round(avgRating * 10) / 10, totalRatings: allReviews.length },
-      { where: { id: revieweeId } }
-    );
+    await refreshRating(revieweeId);
 
     const result = await Review.findByPk(review.id, {
       include: [{ model: User, as: 'reviewer', attributes: ['id', 'name', 'avatar'] }],
@@ -98,6 +98,11 @@ exports.createItemReview = async (req, res) => {
       return res.status(400).json({ error: 'Cannot review your own item' });
     }
 
+    const rented = await Booking.count({ where: { itemId, renterId: req.user.id, status: 'completed' } });
+    if (!rented) {
+      return res.status(403).json({ error: 'You can review an item after you have rented it' });
+    }
+
     // One review per user per item
     const existing = await Review.findOne({
       where: { itemId, reviewerId: req.user.id },
@@ -113,6 +118,7 @@ exports.createItemReview = async (req, res) => {
       rating,
       comment: comment || '',
     });
+    await refreshRating(item.ownerId);
 
     const result = await Review.findByPk(review.id, {
       include: [{ model: User, as: 'reviewer', attributes: ['id', 'name', 'avatar'] }],

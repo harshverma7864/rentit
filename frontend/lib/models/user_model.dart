@@ -1,4 +1,5 @@
 import '../services/api_service.dart';
+import '../utils/parse.dart';
 
 class UserModel {
   final String id;
@@ -11,6 +12,7 @@ class UserModel {
   final double rating;
   final int totalRatings;
   final bool isSeller;
+  final String role;
   final bool isVerified;
   final bool contactLocked;
   final int itemCount;
@@ -27,6 +29,7 @@ class UserModel {
     this.rating = 0,
     this.totalRatings = 0,
     this.isSeller = false,
+    this.role = 'user',
     this.isVerified = false,
     this.contactLocked = false,
     this.itemCount = 0,
@@ -47,9 +50,10 @@ class UserModel {
               ?.map<AddressModel>((e) => AddressModel.fromJson(e))
               .toList() ??
           [],
-      rating: (json['rating'] ?? 0).toDouble(),
+      rating: parseDouble(json['rating']),
       totalRatings: json['totalRatings'] ?? 0,
       isSeller: json['isSeller'] ?? false,
+      role: json['role'] ?? 'user',
       isVerified: json['isVerified'] ?? false,
       contactLocked: json['contactLocked'] ?? false,
       itemCount: json['itemCount'] ?? 0,
@@ -70,6 +74,9 @@ class UserModel {
   /// Build full avatar URL: baseUrl/avatars/{id}/{filename}
   String get avatarUrl =>
       avatar.isNotEmpty ? '${ApiService.imageBaseUrl}/avatars/$id/$avatar' : '';
+
+  /// Only verified sellers can list items.
+  bool get canList => const ['seller', 'admin', 'superadmin'].contains(role);
 
   /// Checks which profile fields are still missing.
   List<String> get incompleteFields {

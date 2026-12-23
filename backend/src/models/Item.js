@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
+const { moneyColumn } = require('../utils/money');
 
 const Item = sequelize.define('Item', {
   id: {
@@ -33,26 +34,11 @@ const Item = sequelize.define('Item', {
     type: DataTypes.ARRAY(DataTypes.TEXT),
     defaultValue: [],
   },
-  pricePerHour: {
-    type: DataTypes.DECIMAL(10, 2),
-    defaultValue: 0,
-  },
-  pricePerDay: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
-  pricePerWeek: {
-    type: DataTypes.DECIMAL(10, 2),
-    defaultValue: 0,
-  },
-  price: {
-    type: DataTypes.DECIMAL(10, 2),
-    defaultValue: 0,
-  },
-  securityDeposit: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
+  pricePerHour: moneyColumn('pricePerHour', { defaultValue: 0 }),
+  pricePerDay: moneyColumn('pricePerDay', { allowNull: false }),
+  pricePerWeek: moneyColumn('pricePerWeek', { defaultValue: 0 }),
+  price: moneyColumn('price', { defaultValue: 0 }),
+  securityDeposit: moneyColumn('securityDeposit', { allowNull: false }),
   condition: {
     type: DataTypes.STRING,
     defaultValue: 'good',
@@ -125,10 +111,7 @@ const Item = sequelize.define('Item', {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
   },
-  deliveryFee: {
-    type: DataTypes.DECIMAL(10, 2),
-    defaultValue: 0,
-  },
+  deliveryFee: moneyColumn('deliveryFee', { defaultValue: 0 }),
   deliveryOptions: {
     type: DataTypes.ARRAY(DataTypes.TEXT),
     defaultValue: [],

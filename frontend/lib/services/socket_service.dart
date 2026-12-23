@@ -1,30 +1,28 @@
-import 'package:socket_io_client/socket_io_client.dart' as IO;
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import 'api_service.dart';
 
+/// Real-time events. Vercel cannot hold socket connections, so there the app
+/// relies on polling (see MainNavScreen and ChatDetailScreen) and this does nothing.
 class SocketService {
-  static const String socketUrl = 'https://rentit-kappa.vercel.app';
-
-  IO.Socket? _socket;
+  io.Socket? _socket;
   Function(dynamic)? onNotification;
 
-  void connect(String userId) {
-    _socket = IO.io(socketUrl, <String, dynamic>{
+  void connect(String token) {
+    final origin = Uri.parse(ApiService.baseUrl).origin;
+    if (origin.endsWith('.vercel.app')) return;
+
+    disconnect();
+    _socket = io.io(origin, <String, dynamic>{
       'transports': ['websocket'],
       'autoConnect': false,
+      'forceNew': true,
+      'auth': {'token': token},
     });
-
+    _socket!.on('notification', (data) => onNotification?.call(data));
     _socket!.connect();
-
-    _socket!.onConnect((_) {
-      _socket!.emit('join', userId);
-    });
-
-    _socket!.on('notification', (data) {
-      onNotification?.call(data);
-    });
   }
 
   void disconnect() {
-    _socket?.disconnect();
     _socket?.dispose();
     _socket = null;
   }

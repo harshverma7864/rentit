@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_widgets.dart';
 import '../../providers/booking_provider.dart';
@@ -144,7 +145,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    'Security deposit ₹${booking.securityDeposit.toInt()} held in escrow — returned on completion',
+                    'Security deposit ₹${booking.securityDeposit.toInt()} is held by RentPe until the owner confirms the return',
                     style: TextStyle(fontSize: 11, color: AppTheme.textHint, fontStyle: FontStyle.italic),
                   ),
                 ),
@@ -154,7 +155,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
         const SizedBox(height: 12),
 
         // Delivery status
-        if (booking.deliveryOption == 'delivery')
+        if (booking.deliveryOption != 'pickup')
           GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,7 +200,20 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
             ),
           ).animate().fadeIn(delay: 150.ms),
 
-        if (booking.deliveryOption == 'delivery') const SizedBox(height: 12),
+        if (booking.deliveryOption != 'pickup') const SizedBox(height: 12),
+
+        if (booking.receiptImageUrl.isNotEmpty)
+          GlassCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Photo at delivery', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(booking.receiptImageUrl, height: 180, width: double.infinity, fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+              ),
+            ]),
+          ),
 
         // Negotiation section
         if (booking.status == 'pending')
@@ -257,30 +271,21 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
             },
           ),
 
-        if (!isOwner && (booking.status == 'accepted' || booking.status == 'active') && booking.deliveryStatus != 'delivered')
+        if (!isOwner &&
+            (booking.status == 'accepted' || booking.status == 'active') &&
+            booking.deliveryStatus != 'delivered' &&
+            booking.returnStatus == 'none' &&
+            !(booking.paymentStatus == 'paid' && booking.deliveryOption == 'pickup' && booking.startDate.isBefore(DateTime.now())))
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: _buildActionButton(
               label: booking.deliveryStatus == 'out_for_delivery' ? 'Cancel (delivery fee applies)' : 'Cancel Booking',
               icon: Icons.close_rounded, color: AppTheme.error,
-              onTap: () async {
-                await context.read<BookingProvider>().cancelBooking(booking.id);
-                if (mounted) Navigator.pop(context);
-              },
+              onTap: () => _run((p) => p.cancelBooking(booking.id), 'Booking cancelled'),
             ),
           ),
 
-        if ((booking.status == 'accepted' || booking.status == 'active') && booking.paymentStatus == 'paid')
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _buildActionButton(
-              label: 'Mark Completed', icon: Icons.check_circle_rounded, color: AppTheme.success,
-              onTap: () async {
-                await context.read<BookingProvider>().completeBooking(booking.id);
-                _loadBooking();
-              },
-            ),
-          ),
+        ..._buildReturnActions(booking, isOwner),
 
         const SizedBox(height: 8),
         if (booking.status != 'rejected' && booking.status != 'cancelled')
@@ -311,6 +316,124 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
 
         const SizedBox(height: 80),
       ],
+    );
+  }
+
+  /// Runs an action, shows its error if it fails, and reloads the booking.
+  Future<void> _run(Future<bool> Function(BookingProvider provider) action, String successText) async {
+    final provider = context.read<BookingProvider>();
+    final success = await action(provider);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(success ? successText : provider.error ?? 'Something went wrong'),
+      backgroundColor: success ? AppTheme.success : AppTheme.error,
+      behavior: SnackBarBehavior.floating,
+    ));
+    _loadBooking();
+  }
+
+  List<Widget> _buildReturnActions(BookingModel booking, bool isOwner) {
+    if (booking.status != 'active' || booking.paymentStatus != 'paid') return [];
+    Widget padded(Widget child) => Padding(padding: const EdgeInsets.only(top: 8), child: child);
+
+    if (isOwner) {
+      return [
+        if (booking.returnStatus == 'pending')
+          padded(Text('The renter has started the return. Check the item before you confirm.',
+              style: TextStyle(color: AppTheme.warning, fontSize: 13))),
+        padded(_buildActionButton(
+          label: 'Item Returned (refund deposit)', icon: Icons.check_circle_rounded, color: AppTheme.success,
+          onTap: () => _confirmReturned(booking),
+        )),
+        padded(_buildActionButton(
+          label: 'Report Damage', icon: Icons.report_problem_outlined, color: AppTheme.warning,
+          onTap: () => _showDamageDialog(booking),
+        )),
+        if (booking.isOverdue && !booking.returnRequested && booking.returnStatus == 'none')
+          padded(_buildActionButton(
+            label: 'Ask for Return (overdue)', icon: Icons.notification_important_outlined, color: AppTheme.error,
+            onTap: () => _run((p) => p.requestReturn(booking.id), 'Return requested'),
+          )),
+      ];
+    }
+    return [
+      if (booking.returnRequested && booking.returnStatus == 'none')
+        padded(Text('The owner has asked you to return this item.', style: TextStyle(color: AppTheme.warning, fontSize: 13))),
+      if (booking.deliveryStatus == 'out_for_delivery')
+        padded(_buildActionButton(
+          label: 'Confirm Receipt (add photo)', icon: Icons.photo_camera_outlined, color: AppTheme.success,
+          onTap: () => _confirmReceipt(booking),
+        )),
+      if (booking.returnStatus == 'none' && (booking.deliveryOption == 'pickup' || booking.deliveryStatus == 'delivered'))
+        padded(_buildActionButton(
+          label: 'Return Item', icon: Icons.assignment_return_outlined, color: AppTheme.success,
+          onTap: () => _run((p) => p.updateReturnStatus(booking.id, 'pending'), 'The owner has been told you are returning the item'),
+        )),
+      if (booking.returnStatus == 'pending')
+        padded(Text('Waiting for the owner to confirm the return. Your deposit is refunded after that.',
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+    ];
+  }
+
+  Future<void> _confirmReceipt(BookingModel booking) async {
+    final image = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1200, maxHeight: 1200, imageQuality: 75);
+    if (image == null || !mounted) return;
+    await _run((p) => p.confirmReceipt(booking.id, image.path), 'Receipt confirmed');
+  }
+
+  void _confirmReturned(BookingModel booking) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.primaryDeep,
+        title: Text('Item returned?', style: TextStyle(color: AppTheme.textPrimary)),
+        content: Text(
+          'This releases your rental payment and refunds the full deposit of ₹${booking.securityDeposit.toInt()} to the renter. It cannot be undone.',
+          style: TextStyle(color: AppTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _run((p) => p.updateReturnStatus(booking.id, 'returned'), 'Rental completed');
+            },
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDamageDialog(BookingModel booking) {
+    final amountCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.primaryDeep,
+        title: Text('Report damage', style: TextStyle(color: AppTheme.textPrimary)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('You can keep up to ₹${booking.securityDeposit.toInt()} of the deposit. The rest goes back to the renter, who can raise a dispute.',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+          const SizedBox(height: 12),
+          GlassTextField(controller: amountCtrl, hintText: 'Amount to deduct (₹)', keyboardType: TextInputType.number),
+          const SizedBox(height: 12),
+          GlassTextField(controller: noteCtrl, hintText: 'What is damaged?', maxLines: 2),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final amount = double.tryParse(amountCtrl.text);
+              if (amount == null || amount <= 0 || amount > booking.securityDeposit) return;
+              Navigator.pop(ctx);
+              _run((p) => p.updateReturnStatus(booking.id, 'damaged', note: noteCtrl.text.trim(), deduction: amount), 'Damage recorded');
+            },
+            child: const Text('Submit'),
+          ),
+        ],
+      ),
     );
   }
 

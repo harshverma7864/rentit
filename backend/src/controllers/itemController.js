@@ -1,9 +1,31 @@
-const { Item, Subscription, Wallet, WalletTransaction, User, Booking } = require('../models');
+const { Item, Subscription, User, Booking } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const { v4: uuidv4 } = require('uuid');
 const { uploadToHosting } = require('../services/imageUpload');
 const { CATEGORY_SPECS, resolveParentCategory } = require('../config/categorySpecs');
+const { applyToWallet } = require('../services/wallet');
+const { HttpError, sendError } = require('../utils/httpError');
+const { publicItem } = require('../utils/present');
+
+const NUMBER_FIELDS = ['pricePerDay', 'pricePerHour', 'pricePerWeek', 'securityDeposit', 'deliveryFee', 'maxRentalDays', 'quantity', 'price'];
+
+// Multipart forms send everything as text. Convert and check the numbers.
+const parseNumbers = (body) => {
+  for (const key of NUMBER_FIELDS) {
+    if (body[key] === undefined) continue;
+    body[key] = Number(body[key]);
+    if (!Number.isFinite(body[key]) || body[key] < 0) throw new HttpError(400, `${key} must be zero or more`);
+  }
+  if (body.pricePerDay !== undefined && body.pricePerDay <= 0) throw new HttpError(400, 'Price per day is required');
+  for (const key of ['quantity', 'maxRentalDays']) {
+    if (body[key] !== undefined && (!Number.isInteger(body[key]) || body[key] < 1)) throw new HttpError(400, `${key} must be at least 1`);
+  }
+};
+
+// Keep only bare file names, so a listing cannot point at another folder.
+const cleanImageNames = (images) => (Array.isArray(images) ? images : [images])
+  .filter(n => typeof n === 'string' && /^[\w-]+\.(jpe?g|png|gif|webp)$/i.test(n)).slice(0, 10);
 
 exports.createItem = async (req, res) => {
   try {
@@ -29,9 +51,7 @@ exports.createItem = async (req, res) => {
     if (typeof body.tags === 'string') body.tags = JSON.parse(body.tags);
     if (typeof body.deliveryOptions === 'string') body.deliveryOptions = JSON.parse(body.deliveryOptions);
 
-    for (const key of ['pricePerDay', 'pricePerHour', 'pricePerWeek', 'securityDeposit', 'deliveryFee', 'maxRentalDays', 'quantity', 'price']) {
-      if (body[key] !== undefined) body[key] = Number(body[key]);
-    }
+    parseNumbers(body);
     if (body.deliveryAvailable !== undefined) body.deliveryAvailable = body.deliveryAvailable === 'true' || body.deliveryAvailable === true;
     if (body.isAvailable !== undefined) body.isAvailable = body.isAvailable === 'true' || body.isAvailable === true;
     if (body.specs && typeof body.specs === 'string') {
@@ -67,8 +87,7 @@ exports.createItem = async (req, res) => {
       }
     }
     if (body.images) {
-      const bodyImages = Array.isArray(body.images) ? body.images : [body.images];
-      images.push(...bodyImages);
+      images.push(...cleanImageNames(body.images));
     }
 
     // Extract location fields
@@ -118,7 +137,7 @@ exports.createItem = async (req, res) => {
     });
     res.status(201).json({ item: result });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -127,9 +146,11 @@ exports.getItems = async (req, res) => {
     const {
       search, category, minPrice, maxPrice,
       latitude, longitude, radius,
-      sort, page = 1, limit = 20,
+      sort, page: rawPage = 1, limit: rawLimit = 20,
       ...specFilters // all remaining query params are treated as spec filters
     } = req.query;
+    const page = Math.max(1, parseInt(rawPage, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(rawLimit, 10) || 20));
 
     const where = { isAvailable: true, approvalStatus: 'approved' };
 
@@ -139,7 +160,11 @@ exports.getItems = async (req, res) => {
         { description: { [Op.iLike]: `%${search}%` } },
       ];
     }
-    if (category) where.category = category;
+    if (category) {
+      // Choosing a parent category also shows its subcategories (e.g. Clothing shows Lehenga).
+      const subs = (CATEGORY_SPECS[category]?.subcategories || []).map(c => c.id);
+      where.category = subs.length ? { [Op.in]: [category, ...subs] } : category;
+    }
     if (minPrice || maxPrice) {
       where.pricePerDay = {};
       if (minPrice) where.pricePerDay[Op.gte] = Number(minPrice);
@@ -211,7 +236,7 @@ exports.getItems = async (req, res) => {
     });
 
     res.json({
-      items,
+      items: items.map(publicItem),
       pagination: {
         page: Number(page),
         limit: Number(limit),
@@ -220,19 +245,23 @@ exports.getItems = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
 exports.getItemById = async (req, res) => {
   try {
     const item = await Item.findByPk(req.params.id, {
-      include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'rating', 'phone', 'latitude', 'longitude', 'locationAddress', 'locationCity'] }],
+      include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'rating', 'totalRatings', 'locationCity'] }],
     });
-    if (!item) return res.status(404).json({ error: 'Item not found' });
-    res.json({ item });
+    const isOwner = !!req.user && item?.ownerId === req.user.id;
+    const isAdmin = ['admin', 'superadmin'].includes(req.user?.role);
+    if (!item || (item.approvalStatus !== 'approved' && !isOwner && !isAdmin)) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    res.json({ item: isOwner || isAdmin ? item : publicItem(item) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -246,9 +275,7 @@ exports.updateItem = async (req, res) => {
     if (typeof body.tags === 'string') body.tags = JSON.parse(body.tags);
     if (typeof body.deliveryOptions === 'string') body.deliveryOptions = JSON.parse(body.deliveryOptions);
 
-    for (const key of ['pricePerDay', 'pricePerHour', 'pricePerWeek', 'securityDeposit', 'deliveryFee', 'maxRentalDays', 'quantity', 'price']) {
-      if (body[key] !== undefined) body[key] = Number(body[key]);
-    }
+    parseNumbers(body);
     if (body.deliveryAvailable !== undefined) body.deliveryAvailable = body.deliveryAvailable === 'true' || body.deliveryAvailable === true;
     if (body.isAvailable !== undefined) body.isAvailable = body.isAvailable === 'true' || body.isAvailable === true;
 
@@ -276,15 +303,15 @@ exports.updateItem = async (req, res) => {
       }
     }
 
+    if (typeof body.images === 'string' && body.images.startsWith('[')) body.images = JSON.parse(body.images);
+    if (body.images !== undefined) body.images = cleanImageNames(body.images);
     if (req.files && req.files.length > 0) {
       const newImages = [];
       for (const file of req.files) {
         const filename = await uploadToHosting(file.buffer, file.originalname, file.mimetype, `items/${item.id}`);
         newImages.push(filename);
       }
-      const existingImages = body.images
-        ? (Array.isArray(body.images) ? body.images : [body.images])
-        : item.images;
+      const existingImages = body.images || item.images;
       body.images = [...existingImages, ...newImages];
     }
 
@@ -319,13 +346,21 @@ exports.updateItem = async (req, res) => {
       if (body[key] !== undefined) updates[key] = body[key];
     }
 
+    // Anything a moderator checked must be checked again when it changes.
+    const reviewed = ['title', 'description', 'category', 'images', 'rules'];
+    const contentChanged = reviewed.some(k => updates[k] !== undefined && JSON.stringify(updates[k]) !== JSON.stringify(item[k]));
+    if (contentChanged || item.approvalStatus === 'rejected') {
+      updates.approvalStatus = 'pending_approval';
+      updates.rejectionReason = '';
+    }
+
     await item.update(updates);
     const result = await Item.findByPk(item.id, {
       include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'rating'] }],
     });
     res.json({ item: result });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -347,7 +382,7 @@ exports.deleteItem = async (req, res) => {
     await item.destroy(); // soft delete (paranoid mode)
     res.json({ message: 'Item deleted' });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -359,7 +394,7 @@ exports.getMyItems = async (req, res) => {
     });
     res.json({ items });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -385,40 +420,26 @@ const BOOST_TIERS = {
 exports.boostItem = async (req, res) => {
   try {
     const { tier } = req.body;
-    if (!BOOST_TIERS[tier]) {
-      return res.status(400).json({ error: 'Invalid boost tier. Choose 30min, 1hour, or 3hours.' });
-    }
+    const boost = BOOST_TIERS[tier];
+    if (!boost) throw new HttpError(400, 'Invalid boost tier. Choose 30min, 1hour, or 3hours.');
 
-    const item = await Item.findOne({ where: { id: req.params.id, ownerId: req.user.id } });
-    if (!item) return res.status(404).json({ error: 'Item not found or unauthorized' });
-
-    const boostInfo = BOOST_TIERS[tier];
-
-    let wallet = await Wallet.findOne({ where: { userId: req.user.id } });
-    if (!wallet) {
-      wallet = await Wallet.create({ userId: req.user.id, balance: 0 });
-    }
-    if (wallet.balance < boostInfo.price) {
-      return res.status(400).json({ error: `Insufficient balance. Need ₹${boostInfo.price}` });
-    }
-
-    await wallet.update({ balance: wallet.balance - boostInfo.price });
-    await WalletTransaction.create({
-      walletId: wallet.id,
-      type: 'debit',
-      amount: boostInfo.price,
-      description: `Boost "${item.title}" for ${tier}`,
+    const { item, wallet } = await sequelize.transaction(async (t) => {
+      const row = await Item.findOne({ where: { id: req.params.id, ownerId: req.user.id }, transaction: t, lock: t.LOCK.UPDATE });
+      if (!row) throw new HttpError(404, 'Item not found or unauthorized');
+      if (row.approvalStatus !== 'approved') throw new HttpError(400, 'Only approved items can be boosted');
+      const updated = await applyToWallet({
+        userId: req.user.id, amount: -boost.price, type: 'debit', description: `Boost "${row.title}" for ${tier}`,
+      }, t);
+      // Boosting again adds time instead of wasting what is left.
+      const from = Math.max(Date.now(), row.boostExpiresAt ? row.boostExpiresAt.getTime() : 0);
+      await row.update({
+        isBoosted: true, boostExpiresAt: new Date(from + boost.duration), boostPriority: boost.priority,
+      }, { transaction: t });
+      return { item: row, wallet: updated };
     });
-
-    await item.update({
-      isBoosted: true,
-      boostExpiresAt: new Date(Date.now() + boostInfo.duration),
-      boostPriority: boostInfo.priority,
-    });
-
     res.json({ item, wallet: { balance: wallet.balance } });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -456,9 +477,9 @@ exports.getRecommended = async (req, res) => {
       include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'avatar', 'rating'] }],
     });
 
-    res.json({ items });
+    res.json({ items: items.map(publicItem) });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };
 
@@ -469,13 +490,13 @@ exports.getItemAvailability = async (req, res) => {
     const bookings = await Booking.findAll({
       where: {
         itemId: req.params.id,
-        status: { [Op.in]: ['pending', 'accepted', 'active'] },
+        status: { [Op.in]: ['accepted', 'active'] },
       },
-      attributes: ['id', 'startDate', 'endDate', 'status'],
+      attributes: ['id', 'quantity', 'startDate', 'endDate', 'status'],
       order: [['startDate', 'ASC']],
     });
     res.json({ bookings });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    sendError(res, error);
   }
 };

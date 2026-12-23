@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
+const { moneyColumn } = require('../utils/money');
 
 const NegotiationEntry = sequelize.define('NegotiationEntry', {
   id: {
@@ -18,10 +19,7 @@ const NegotiationEntry = sequelize.define('NegotiationEntry', {
       isIn: [['renter', 'owner']],
     },
   },
-  amount: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
+  amount: moneyColumn('amount', { allowNull: false }),
   message: {
     type: DataTypes.TEXT,
     defaultValue: '',

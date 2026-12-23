@@ -8,6 +8,11 @@ const {
   Notification, WalletTransaction,
 } = require('../models');
 
+const { authLimiter } = require('../middleware/rateLimiter');
+const { decryptDocument, isEncrypted } = require('../services/kycStorage');
+
+const KYC_FIELDS = ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'];
+
 // ---------- Helpers ----------
 
 // Verify JWT from cookie, attach user to req
@@ -37,14 +42,14 @@ router.get('/login', (req, res) => {
   res.render('admin/login', { error: null });
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) {
       return res.render('admin/login', { error: 'Email and password are required.' });
     }
     const user = await User.findOne({ where: { email: email.toLowerCase().trim() } });
-    if (!user || !['admin', 'superadmin'].includes(user.role)) {
+    if (!user || !user.password || !['admin', 'superadmin'].includes(user.role)) {
       return res.render('admin/login', { error: 'Invalid credentials or insufficient privileges.' });
     }
     const valid = await bcrypt.compare(password, user.password);
@@ -52,7 +57,7 @@ router.post('/login', async (req, res) => {
       return res.render('admin/login', { error: 'Invalid credentials or insufficient privileges.' });
     }
     const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '24h' });
-    res.cookie('admin_token', token, { httpOnly: true, maxAge: 24 * 60 * 60 * 1000, sameSite: 'lax' });
+    res.cookie('admin_token', token, { httpOnly: true, maxAge: 24 * 60 * 60 * 1000, sameSite: 'lax', secure: req.secure });
     return res.redirect('/admin');
   } catch (err) {
     return res.render('admin/login', { error: 'Something went wrong. Please try again.' });
@@ -126,6 +131,7 @@ router.get('/seller-applications', async (req, res) => {
     const offset = (Number(page) - 1) * limit;
     const { rows: applications, count: total } = await SellerApplication.findAndCountAll({
       where: { status },
+      attributes: { exclude: KYC_FIELDS },
       order: [['createdAt', 'DESC']],
       offset,
       limit,
@@ -139,6 +145,25 @@ router.get('/seller-applications', async (req, res) => {
     });
   } catch (err) {
     res.render('admin/seller-applications', { adminUser: req.adminUser, applications: [], status: 'pending', pagination: { page: 1, total: 0, pages: 0 } });
+  }
+});
+
+// ID documents: decrypted on request, for signed-in admins only
+router.get('/seller-applications/:id/document/:field', async (req, res) => {
+  try {
+    const { id, field } = req.params;
+    if (!KYC_FIELDS.includes(field)) return res.status(404).send('Not found');
+    const app = await SellerApplication.findByPk(id, { attributes: ['userId', field] });
+    if (!app) return res.status(404).send('Not found');
+    if (!isEncrypted(app[field])) {
+      // Submitted before documents were encrypted: still on the image host
+      return res.redirect(`https://rentpe.store/uploads/images/kyc/${app.userId}/${encodeURIComponent(app[field])}`);
+    }
+    const { mime, buffer } = decryptDocument(app[field]);
+    res.set({ 'Content-Type': mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).send('Could not open this document');
   }
 });
 
@@ -308,7 +333,7 @@ router.post('/action/items/:id/reject', async (req, res) => {
 
 router.post('/action/seller-applications/:id/approve', async (req, res) => {
   try {
-    const app = await SellerApplication.findByPk(req.params.id);
+    const app = await SellerApplication.findByPk(req.params.id, { attributes: { exclude: KYC_FIELDS } });
     if (app && app.status === 'pending') {
       await app.update({ status: 'approved', reviewedBy: req.adminUser.id, reviewedAt: new Date() });
       await User.update({ role: 'seller', isSeller: true }, { where: { id: app.userId } });
@@ -325,7 +350,7 @@ router.post('/action/seller-applications/:id/approve', async (req, res) => {
 router.post('/action/seller-applications/:id/reject', async (req, res) => {
   try {
     const { rejectionReason } = req.body;
-    const app = await SellerApplication.findByPk(req.params.id);
+    const app = await SellerApplication.findByPk(req.params.id, { attributes: { exclude: KYC_FIELDS } });
     if (app && app.status === 'pending') {
       await app.update({ status: 'rejected', rejectionReason: rejectionReason || '', reviewedBy: req.adminUser.id, reviewedAt: new Date() });
       await Notification.create({

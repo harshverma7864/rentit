@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
+const { moneyColumn } = require('../utils/money');
 
 const Booking = sequelize.define('Booking', {
   id: {
@@ -31,14 +32,8 @@ const Booking = sequelize.define('Booking', {
     type: DataTypes.INTEGER,
     defaultValue: 1,
   },
-  totalPrice: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
-  securityDeposit: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false,
-  },
+  totalPrice: moneyColumn('totalPrice', { allowNull: false }),
+  securityDeposit: moneyColumn('securityDeposit', { allowNull: false }),
   status: {
     type: DataTypes.STRING,
     defaultValue: 'pending',
@@ -139,10 +134,7 @@ const Booking = sequelize.define('Booking', {
     type: DataTypes.DATE,
     allowNull: true,
   },
-  proposedPrice: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: true,
-  },
+  proposedPrice: moneyColumn('proposedPrice', { allowNull: true }),
   negotiationStatus: {
     type: DataTypes.STRING,
     defaultValue: 'none',
@@ -150,10 +142,7 @@ const Booking = sequelize.define('Booking', {
       isIn: [['none', 'proposed', 'counter', 'accepted', 'rejected']],
     },
   },
-  finalPrice: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: true,
-  },
+  finalPrice: moneyColumn('finalPrice', { allowNull: true }),
   receiptImage: {
     type: DataTypes.TEXT,
     allowNull: true,

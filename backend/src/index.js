@@ -8,6 +8,9 @@ require('pg');
 
 const app = express();
 
+// Behind Vercel's proxy: use the visitor's address for rate limits
+app.set('trust proxy', 1);
+
 // EJS view engine
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -15,7 +18,8 @@ app.set('views', path.join(__dirname, 'views'));
 // Middleware
 app.use(cors());
 app.use(cookieParser());
-app.use(express.json({ limit: '10mb' }));
+// rawBody is needed to check Razorpay webhook signatures
+app.use(express.json({ limit: '10mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
 
 // Global rate limiter
@@ -73,11 +77,28 @@ app.get('/api/health/db', async (req, res) => {
     await sequelize.authenticate();
     res.json({ status: 'connected' });
   } catch (err) {
-    res.status(500).json({ status: 'failed', error: err.message });
+    console.error('DB health check failed:', err.message);
+    res.status(500).json({ status: 'failed' });
   }
 });
 
+// Website (on Vercel these files are served by the CDN, see vercel.json)
+const webDir = path.join(__dirname, '..', 'web');
+app.use(express.static(webDir));
+app.get(/^\/(?!api(\/|$)|admin(\/|$)).*/, (req, res, next) => {
+  if (path.extname(req.path)) return next();
+  res.sendFile(path.join(webDir, 'index.html'));
+});
+
 // Connect to DB and mount routes
+const handleError = (err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const messages = { LIMIT_FILE_SIZE: 'Each image must be smaller than 5 MB', LIMIT_FILE_COUNT: 'Too many images', LIMIT_UNEXPECTED_FILE: 'Too many images' };
+  const status = err.name === 'MulterError' || err.message === 'Only image files are allowed' ? 400 : (err.status || 500);
+  if (status >= 500) console.error('[Unhandled]', err);
+  res.status(status).json({ error: messages[err.code] || (status < 500 ? err.message : 'Something went wrong') });
+};
+
 app.use(async (req, res, next) => {
   try {
     await connectDB();
@@ -96,16 +117,21 @@ app.use(async (req, res, next) => {
       app.use('/api/favorites', r.favorites);
       app.use('/api/admin', r.admin);
       app.use('/admin', adminPanel);
+      app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+      app.use(handleError);
       app._routesMounted = true;
     }
     next();
   } catch (err) {
-    res.status(500).json({ error: 'Database connection failed', detail: err.message });
+    console.error('Database connection failed:', err.message);
+    res.status(500).json({ error: 'Database connection failed' });
   }
 });
 
+app.use(handleError);
+
 // Local development server (skip on Vercel)
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && require.main === module) {
   const http = require('http');
   const { Server } = require('socket.io');
   const jwt = require('jsonwebtoken');
@@ -127,8 +153,7 @@ if (!process.env.VERCEL) {
 
   io.on('connection', (socket) => {
     socket.join(socket.userId);
-    socket.on('disconnect', () => {});
-  });
+      });
 
   app.set('io', io);
   server.listen(PORT, '0.0.0.0', () => {
