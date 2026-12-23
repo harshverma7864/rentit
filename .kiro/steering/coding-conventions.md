@@ -23,6 +23,7 @@ inclusion: always
 ### Controller Patterns
 - Every controller function is an async `(req, res) => {}` wrapped in try/catch
 - Errors return `res.status(4xx).json({ error: error.message })`
+- Wallet balances change only through `services/wallet.js`, inside a transaction
 - Success responses return the resource as `{ resourceName: data }` (e.g., `{ booking: result }`)
 - Auth-protected routes access the user via `req.user` (set by auth middleware)
 - Socket.io notifications are emitted via `req.app.get('io')` when available

@@ -8,12 +8,14 @@
         "maxDuration": 30,
         "includeFiles": "src/**"
       }
-    }
+    },
+    { "src": "web/**", "use": "@vercel/static" }
   ],
   "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "src/index.js"
-    }
+    { "src": "/api(/.*)?", "dest": "src/index.js" },
+    { "src": "/admin(/.*)?", "dest": "src/index.js" },
+    { "src": "/assets/(.*)", "headers": { "Cache-Control": "public, max-age=0, must-revalidate" }, "dest": "/web/assets/$1" },
+    { "src": "/manifest.webmanifest", "dest": "/web/manifest.webmanifest" },
+    { "src": "/(.*)", "headers": { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "strict-origin-when-cross-origin" }, "dest": "/web/index.html" }
   ]
 }

@@ -1,8 +1,9 @@
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
+// Many people can share one address (offices, mobile networks), so this is generous.
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 300,
+  max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },

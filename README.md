@@ -1,87 +1,48 @@
-# RentIt - Peer-to-Peer Rental Marketplace
+# RentPe (RentIt): peer-to-peer rental marketplace
 
-A full-stack mobile application where users can rent and list items for short-term use.
+Rent and list items for short-term use, from the mobile app or the website.
 
-## Architecture
+## Parts
 
-- **Backend**: Node.js + Express + MongoDB + Socket.IO
-- **Frontend**: Flutter (Hybrid - Android/iOS/Web)
-- **Database**: MongoDB
-- **Real-time**: Socket.IO for notifications
-- **Containerization**: Docker + Docker Compose
+| Part | Where | Tech |
+|---|---|---|
+| API and admin panel | `backend/src` | Node.js, Express, Sequelize, PostgreSQL |
+| Website | `backend/web` | Preact, plain ES modules, no build step |
+| Mobile app | `frontend` | Flutter (Android, iOS) |
 
-## Getting Started
+The API, admin panel (`/admin`) and website deploy together to Vercel on every push to `main` (Root Directory: `backend`). Listing photos live on a PHP host (`backend/hosting/upload.php`).
 
-### Backend (Docker)
-
-```bash
-cd backend
-docker-compose up --build
-```
-
-The API will be available at `http://localhost:3000`
-
-### Backend (Local - without Docker)
+## Run locally
 
 ```bash
 cd backend
-# Make sure MongoDB is running locally
-# Update .env with MONGODB_URI=mongodb://localhost:27017/rentit
+cp .env.example .env
+docker compose up -d postgres
 npm install
-npm run dev
+npm run migrate
+npm run dev        # website and API on http://localhost:3000
 ```
 
-### Frontend (Flutter)
+Tests need a separate, migrated database whose name contains `test`:
 
 ```bash
-cd frontend
-flutter pub get
-flutter run
+DATABASE_URL=postgres://rentit:rentit_dev_pass@localhost:5432/rentit_test npm run migrate
+DATABASE_URL=postgres://rentit:rentit_dev_pass@localhost:5432/rentit_test npm test
 ```
 
-> **Note**: Update the API base URL in `frontend/lib/services/api_service.dart`:
-> - Android Emulator: `http://10.0.2.2:3000/api`
-> - iOS Simulator: `http://localhost:3000/api`
-> - Physical device: `http://<YOUR_LOCAL_IP>:3000/api`
+Mobile app: set `baseUrl` in `frontend/lib/services/api_service.dart`, then `flutter pub get && flutter run`. The Android emulator reaches your computer at `http://10.0.2.2:3000/api`. CI builds an APK on every push (Actions > run > Artifacts).
 
-## API Endpoints
+## Environment variables
 
-### Auth
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login
-- `GET /api/auth/profile` - Get profile
-- `PATCH /api/auth/profile` - Update profile
-- `PATCH /api/auth/location` - Update location
+See `backend/.env.example`. Schema changes go in `backend/migrations` and are applied with `npm run migrate`, never automatically.
 
-### Items
-- `GET /api/items` - Browse items (search, filter, sort, paginate)
-- `GET /api/items/:id` - Get item details
-- `POST /api/items` - List new item
-- `PATCH /api/items/:id` - Update item
-- `DELETE /api/items/:id` - Delete item
-- `GET /api/items/mine` - Get my listings
-- `GET /api/items/categories` - Get categories
+## How money moves
 
-### Bookings
-- `POST /api/bookings` - Create rental request
-- `GET /api/bookings` - Get my bookings (query: role=renter|owner)
-- `GET /api/bookings/:id` - Get booking details
-- `PATCH /api/bookings/:id/respond` - Accept/reject (owner)
-- `PATCH /api/bookings/:id/complete` - Complete rental
-- `PATCH /api/bookings/:id/cancel` - Cancel booking
+1. The renter tops up the wallet through Razorpay. The server credits it only after checking the signature and the captured payment.
+2. When the owner accepts and the renter pays, RentPe holds the rental and the deposit.
+3. The owner confirms the return: the owner gets the rental, the renter gets the deposit. Damage can be deducted from the deposit.
+4. Cancelling before handover refunds the renter, minus the delivery fee if the item is already on its way.
 
-### Notifications
-- `GET /api/notifications` - Get notifications
-- `GET /api/notifications/unread-count` - Get unread count
-- `PATCH /api/notifications/:id/read` - Mark as read
-- `PATCH /api/notifications/read-all` - Mark all as read
+All balance changes go through `backend/src/services/wallet.js`; the booking rules are in `backend/src/services/bookingRules.js`. Payouts from the wallet to a bank account are not built yet.
 
-## Features
-
-- **Two Roles**: Giver (list items) & Taker (rent items) - switchable
-- **Location-based Search**: Find items near you
-- **Full Rental Flow**: Request → Accept/Reject → Deliver → Complete
-- **Real-time Notifications**: via Socket.IO
-- **Scheduling**: Pick delivery time slots
-- **Booking Management**: Track all rentals and requests
-- **Glassmorphic UI**: Modern dark theme with blue accent
+`item.quantity` is total stock. Availability is worked out per date from accepted bookings.

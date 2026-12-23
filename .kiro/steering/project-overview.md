@@ -29,7 +29,7 @@ RentPe is a peer-to-peer rental marketplace where users can list items for rent 
 ### Infrastructure
 - Database: PostgreSQL 16 (Neon/Supabase in production, Docker locally)
 - Image hosting: Custom PHP server (rentpe.store/uploads/)
-- CI/CD: Vercel auto-deploy for backend
+- CI/CD: Vercel auto-deploy for the API and website; GitHub Actions runs API tests and builds the APK
 
 ## Project Structure
 
@@ -78,7 +78,7 @@ All models use UUID primary keys, `underscored: true` column naming, and timesta
 ## API Routes
 
 All routes are prefixed with `/api/`:
-- `/api/auth` — register, login, firebase-auth, profile, location, addresses, become-seller
+- `/api/auth` — register, login, firebase-auth, profile, location, addresses, seller-application
 - `/api/items` — CRUD, categories, recommended, boost, availability
 - `/api/bookings` — create, respond, complete, cancel, negotiate, delivery/alteration/return status
 - `/api/chats` — chat management and messaging
