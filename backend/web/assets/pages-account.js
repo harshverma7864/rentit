@@ -1,7 +1,7 @@
 // Bookings, chat, wallet, profile, listings and everything else behind sign-in.
 import {
   html, useState, useEffect, useRef, useLoad, usePoll, useStore, useBusy, api, go, Link, Load, Empty, Img, Avatar, Badge, Field, Modal, Stars, PhotoPicker,
-  money, date, when, words, itemImages, catIcon, CONDITIONS, getCategories, shrink, toast, update, state, refreshUser, loadCounts, signOut, setTheme, canList, loadScript, IMAGE_BASE,
+  money, date, when, words, itemImages, catIcon, CONDITIONS, getCategories, shrink, toast, update, state, refreshUser, loadCounts, signOut, setTheme, canList, loadScript, imageSrc,
 } from './lib.js';
 import { startChat } from './pages-browse.js';
 
@@ -68,7 +68,7 @@ export const BookingPage = ({ id }) => {
             <div class="row">${other?.phone && html`<a class="btn ghost" href=${`tel:${other.phone}`}>Call</a>`}${btn('Chat', () => run(() => startChat(other.id, b.itemId, b.id)), 'ghost')}</div></div>
           ${!isOwner && !delivery && ['accepted', 'active'].includes(b.status) && address && html`<div class="panel"><h2>Pickup address</h2><p>${address}</p>${b.scheduledPickupTime && html`<p class="muted">Planned for ${when(b.scheduledPickupTime)}</p>`}</div>`}
           ${delivery && html`<div class="panel"><h2>Delivery</h2><p>${DELIVERY[b.deliveryStatus]}${b.estimatedDeliveryTime ? ` · ${b.estimatedDeliveryTime}` : ''}</p>
-            ${b.receiptImage && html`<img class="receipt" src=${`${IMAGE_BASE}/receipts/${b.id}/${b.receiptImage}`} alt="Item when it was delivered"/>`}</div>`}
+            ${b.receiptImage && html`<img class="receipt" src=${imageSrc(`receipts/${b.id}`, b.receiptImage)} alt="Item when it was delivered"/>`}</div>`}
           ${b.alterationStatus !== 'none' && html`<div class="panel"><h2>Alterations</h2><p>${b.alterationRequests}</p><p class="muted">${words(b.alterationStatus)}</p>
             ${isOwner && ['accepted', 'active'].includes(b.status) && b.alterationStatus !== 'completed' && btn(b.alterationStatus === 'requested' ? 'Mark in progress' : 'Mark completed', () => run(() => act('alteration-status', { alterationStatus: b.alterationStatus === 'requested' ? 'in_progress' : 'completed' })), 'ghost')}</div>`}
           ${(b.renterNote || b.ownerNote || b.renterSize || b.returnNote) && html`<div class="panel"><h2>Notes</h2>${b.renterSize && html`<p><b>Size:</b> ${b.renterSize}</p>`}${b.renterNote && html`<p><b>Renter:</b> ${b.renterNote}</p>`}${b.ownerNote && html`<p><b>Owner:</b> ${b.ownerNote}</p>`}${b.returnNote && html`<p><b>Return:</b> ${b.returnNote}</p>`}</div>`}
@@ -310,7 +310,7 @@ const ItemFields = ({ cats, item }) => {
     });
   };
   return html`<form class="narrow" onSubmit=${save}>
-    <div class="panel"><h2>Photos</h2><${PhotoPicker} files=${files} onChange=${setFiles} existing=${kept.map(n => `${IMAGE_BASE}/items/${item?.id}/${n}`)} onRemoveExisting=${i => setKept(kept.filter((_, j) => j !== i))}/></div>
+    <div class="panel"><h2>Photos</h2><${PhotoPicker} files=${files} onChange=${setFiles} existing=${kept.map(n => imageSrc(`items/${item?.id}`, n))} onRemoveExisting=${i => setKept(kept.filter((_, j) => j !== i))}/></div>
     <div class="panel"><h2>About</h2><${Field} label="Title" required maxlength="200" placeholder="e.g. 3-piece wedding suit" value=${f.title} onInput=${set('title')}/>
       <div class="two"><${Field} label="Category" as="select" required value=${f.parent} onInput=${v => setF(p => ({ ...p, parent: v, sub: '', specs: {} }))}><option value="" disabled>Choose one</option>${cats.map(c => html`<option value=${c.id}>${c.name}</option>`)}<//>
       ${cat?.subcategories.length > 0 && html`<${Field} label="Type" as="select" value=${f.sub} onInput=${set('sub')}><option value="">Other</option>${cat.subcategories.map(s => html`<option value=${s.id}>${s.name}</option>`)}<//>`}
@@ -359,7 +359,7 @@ export const Disputes = () => {
   const { user } = useStore();
   const q = useLoad(() => api.get('/disputes').then(r => r.disputes));
   return html`<h1>Disputes</h1><${Load} q=${q}>${(list) => list.length ? list.map(d => html`<div class="panel" key=${d.id}><div class="row between"><b>${d.reason}</b><${Badge} status=${d.status}/></div><p class="muted small">${d.raisedById === user.id ? `You reported ${d.againstUser?.name || 'the other person'}` : `${d.raisedBy?.name || 'The other person'} reported you`} · ${date(d.createdAt)}</p><p class="pre">${d.description}</p>
-    ${d.images?.length > 0 && html`<div class="strip">${d.images.map(n => { const u = `${IMAGE_BASE}/disputes/${d.bookingId}/${n}`; return html`<a href=${u} target="_blank" rel="noopener"><${Img} src=${u} alt="Evidence"/></a>`; })}</div>`}${d.resolution && html`<p class="notice"><b>Decision:</b> ${d.resolution}</p>`}<${Link} href=${`/bookings/${d.bookingId}`}>View booking<//></div>`) : html`<${Empty} icon="⚖️" title="No disputes">If something goes wrong with a rental, raise a dispute from the booking.<//>`}<//>`;
+    ${d.images?.length > 0 && html`<div class="strip">${d.images.map(n => { const u = imageSrc(`disputes/${d.bookingId}`, n); return html`<a href=${u} target="_blank" rel="noopener"><${Img} src=${u} alt="Evidence"/></a>`; })}</div>`}${d.resolution && html`<p class="notice"><b>Decision:</b> ${d.resolution}</p>`}<${Link} href=${`/bookings/${d.bookingId}`}>View booking<//></div>`) : html`<${Empty} icon="⚖️" title="No disputes">If something goes wrong with a rental, raise a dispute from the booking.<//>`}<//>`;
 };
 export const NewDispute = ({ query }) => {
   const bookingId = query.get('booking');

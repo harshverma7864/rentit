@@ -75,7 +75,7 @@
       <div class="doc-images">
         <% if (item.images && item.images.length > 0) { %>
           <% item.images.forEach(function(img) { %>
-            <img class="doc-preview" src="https://rentpe.store/uploads/images/items/<%= item.id %>/<%= img %>" alt="Item image" style="width:120px;height:90px;">
+            <img class="doc-preview" src="<%= imageSrc('items/' + item.id, img) %>" alt="Item image" style="width:120px;height:90px;">
           <% }); %>
         <% } else { %>
           <span class="text-muted">No images</span>

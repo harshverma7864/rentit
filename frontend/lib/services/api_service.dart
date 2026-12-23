@@ -11,6 +11,10 @@ class ApiService {
   // Base URL for images hosted on shared hosting
   static const String imageBaseUrl = 'https://rentpe.store/uploads/images';
 
+  /// Newer photos are stored as full URLs, older ones as file names on the image server.
+  static String imageUrl(String folder, String name) =>
+      name.startsWith('http') ? name : '$imageBaseUrl/$folder/$name';
+
   // Shared by every ApiService, so signing out clears the token everywhere.
   static String? _token;
 

@@ -12,6 +12,11 @@ const { authLimiter } = require('../middleware/rateLimiter');
 const { decryptDocument, isEncrypted } = require('../services/kycStorage');
 const { notifyDisputeUpdate } = require('../services/disputeNotice');
 
+router.use((req, res, next) => {
+  res.locals.imageSrc = (folder, name) => /^https?:\/\//.test(name) ? name : `https://rentpe.store/uploads/images/${folder}/${name}`;
+  next();
+});
+
 const KYC_FIELDS = ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'];
 
 // ---------- Helpers ----------

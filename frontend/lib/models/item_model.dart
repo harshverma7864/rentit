@@ -184,7 +184,7 @@ class ItemModel {
 
   /// Build full image URLs: baseUrl/items/{id}/{filename}
   List<String> get imageUrls =>
-      images.map((name) => '${ApiService.imageBaseUrl}/items/$id/$name').toList();
+      images.map((name) => ApiService.imageUrl('items/$id', name)).toList();
 
   bool get hasInAppDelivery => deliveryOptions.contains('in_app_delivery');
   bool get hasSellerDelivery => deliveryOptions.contains('seller_delivery');

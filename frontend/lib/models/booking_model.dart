@@ -182,7 +182,7 @@ class BookingModel {
   }
 
   String get receiptImageUrl =>
-      receiptImage.isNotEmpty ? '${ApiService.imageBaseUrl}/receipts/$id/$receiptImage' : '';
+      receiptImage.isNotEmpty ? ApiService.imageUrl('receipts/$id', receiptImage) : '';
 
   bool get isOverdue => status == 'active' && endDate.isBefore(DateTime.now());
 

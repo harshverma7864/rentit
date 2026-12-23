@@ -1,7 +1,9 @@
 // Shared helpers: API client, session, routing and small UI pieces.
 import { html, useState, useEffect, useRef } from './vendor/preact-htm.js';
 
-export const IMAGE_BASE = 'https://rentpe.store/uploads/images';
+const IMAGE_BASE = 'https://rentpe.store/uploads/images';
+// Newer photos are stored as full URLs, older ones as file names on the image server.
+export const imageSrc = (folder, name) => /^https?:\/\//.test(name) ? name : `${IMAGE_BASE}/${folder}/${name}`;
 
 // ---------- Storage ----------
 const store = {
@@ -154,7 +156,7 @@ export const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maxim
 export const date = (d, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(d).toLocaleDateString('en-IN', opts);
 export const when = (d) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 export const words = (s) => { const t = String(s ?? '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
-export const itemImages = (i) => (i?.images || []).map(n => `${IMAGE_BASE}/items/${i.id}/${n}`);
+export const itemImages = (i) => (i?.images || []).map(n => imageSrc(`items/${i.id}`, n));
 export const CONDITIONS = { new: 'Brand new', like_new: 'Like new', good: 'Good', fair: 'Fair' };
 const ICONS = { electronics: '📱', vehicles: '🚗', furniture: '🪑', clothing: '👗', sports: '⚽', tools: '🔧', books: '📚', party: '🎉', cameras: '📷', sherwani: '🤵', suit: '👔', bridal: '💍', accessories: '👜', other: '📦' };
 export const catIcon = (c) => ICONS[c] || (['lehenga', 'saree', 'gown', 'dress', 'kurta', 'indo_western'].includes(c) ? '👗' : '📦');
@@ -187,7 +189,7 @@ export const Img = ({ src, alt = '', fallback = '📦', ...rest }) => {
     : html`<span class="img-fallback" aria-hidden="true">${fallback}</span>`;
 };
 export const Avatar = ({ user, size = 44 }) => html`<span class="avatar" style=${{ width: size, height: size, fontSize: size * 0.42 }}>
-  <${Img} src=${user?.avatar ? `${IMAGE_BASE}/avatars/${user.id}/${user.avatar}` : ''} fallback=${(user?.name || '?').charAt(0).toUpperCase()}/></span>`;
+  <${Img} src=${user?.avatar ? imageSrc(`avatars/${user.id}`, user.avatar) : ''} fallback=${(user?.name || '?').charAt(0).toUpperCase()}/></span>`;
 export const Loading = () => html`<div class="loading" role="status"><span class="spin"></span>Loading</div>`;
 export const Empty = ({ icon = '📭', title, children }) => html`<div class="empty"><div class="empty-icon" aria-hidden="true">${icon}</div><h2>${title}</h2><div>${children}</div></div>`;
 export const Failed = ({ error, retry }) => html`<${Empty} icon="⚠️" title=${error?.status === 404 ? 'Not found' : 'This did not load'}>

@@ -35,9 +35,9 @@ const parseNumbers = (body) => {
   }
 };
 
-// Keep only bare file names, so a listing cannot point at another folder.
-const cleanImageNames = (images) => (Array.isArray(images) ? images : [images])
-  .filter(n => typeof n === 'string' && /^[\w-]+\.(jpe?g|png|gif|webp)$/i.test(n)).slice(0, 10);
+// Keep only bare file names, or photos the listing already has, so it cannot point anywhere else.
+const cleanImageNames = (images, current = []) => (Array.isArray(images) ? images : [images])
+  .filter(n => typeof n === 'string' && (current.includes(n) || /^[\w-]+\.(jpe?g|png|gif|webp)$/i.test(n))).slice(0, 10);
 
 exports.createItem = async (req, res) => {
   try {
@@ -315,7 +315,7 @@ exports.updateItem = async (req, res) => {
     }
 
     if (typeof body.images === 'string' && body.images.startsWith('[')) body.images = JSON.parse(body.images);
-    if (body.images !== undefined) body.images = cleanImageNames(body.images);
+    if (body.images !== undefined) body.images = cleanImageNames(body.images, item.images);
     if (req.files && req.files.length > 0) {
       const newImages = [];
       for (const file of req.files) {

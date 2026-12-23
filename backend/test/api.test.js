@@ -312,3 +312,31 @@ test('both sides are told when a dispute is decided', async () => {
   }
   assert.deepEqual([await balance(renter), await balance(owner)], before);
 });
+
+test('photos go to Cloudinary when it is configured', async () => {
+  const realFetch = global.fetch;
+  let sent;
+  global.fetch = async (url, opts) => {
+    if (!String(url).startsWith('https://api.cloudinary.com/')) return realFetch(url, opts);
+    sent = { url: String(url), form: Object.fromEntries(opts.body) };
+    return Response.json({ secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/rentpe/a.jpg' });
+  };
+  process.env.CLOUDINARY_URL = 'cloudinary://key:sekret@demo';
+  try {
+    const id = await makeItem();
+    const form = new FormData();
+    form.append('images', new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2])], { type: 'image/jpeg' }), 'a.jpg');
+    const { item } = await call('PATCH', `/api/items/${id}`, owner, form);
+    assert.deepEqual(item.images, ['https://res.cloudinary.com/demo/image/upload/v1/rentpe/a.jpg']);
+    assert.equal(sent.url, 'https://api.cloudinary.com/v1_1/demo/image/upload');
+    const f = sent.form;
+    const signed = `allowed_formats=${f.allowed_formats}&folder=rentpe/items/${id}&timestamp=${f.timestamp}&transformation=${f.transformation}sekret`;
+    assert.equal(f.signature, crypto.createHash('sha1').update(signed).digest('hex'));
+    // The photo survives an edit, and a listing cannot be pointed at another address.
+    const kept = await call('PATCH', `/api/items/${id}`, owner, { images: [...item.images, 'https://evil.example/x.jpg'] });
+    assert.deepEqual(kept.item.images, item.images);
+  } finally {
+    global.fetch = realFetch;
+    delete process.env.CLOUDINARY_URL;
+  }
+});

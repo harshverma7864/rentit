@@ -73,7 +73,7 @@ class UserModel {
 
   /// Build full avatar URL: baseUrl/avatars/{id}/{filename}
   String get avatarUrl =>
-      avatar.isNotEmpty ? '${ApiService.imageBaseUrl}/avatars/$id/$avatar' : '';
+      avatar.isNotEmpty ? ApiService.imageUrl('avatars/$id', avatar) : '';
 
   /// Only verified sellers can list items.
   bool get canList => const ['seller', 'admin', 'superadmin'].contains(role);
