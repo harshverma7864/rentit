@@ -7,6 +7,18 @@ const { CATEGORY_SPECS, resolveParentCategory } = require('../config/categorySpe
 const { applyToWallet } = require('../services/wallet');
 const { HttpError, sendError } = require('../utils/httpError');
 const { publicItem } = require('../utils/present');
+const { citiesWithin } = require('../utils/cityCentres');
+
+// Items inside the box, plus items without a map location whose city centre is within range.
+const nearby = (lat, lng, radiusKm, latDelta, lngDelta) => {
+  const near = [{
+    latitude: { [Op.between]: [lat - latDelta, lat + latDelta] },
+    longitude: { [Op.between]: [lng - lngDelta, lng + lngDelta] },
+  }];
+  const cities = citiesWithin(lat, lng, radiusKm);
+  if (cities.length) near.push({ latitude: 0, longitude: 0, locationCity: { [Op.iLike]: { [Op.any]: cities } } });
+  return { [Op.or]: near };
+};
 
 const NUMBER_FIELDS = ['pricePerDay', 'pricePerHour', 'pricePerWeek', 'securityDeposit', 'deliveryFee', 'maxRentalDays', 'quantity', 'price'];
 
@@ -204,8 +216,7 @@ exports.getItems = async (req, res) => {
       if (!isNaN(lat) && !isNaN(lng) && !isNaN(radiusKm)) {
         const latDelta = radiusKm / 111;
         const lngDelta = radiusKm / (111 * Math.cos(lat * Math.PI / 180));
-        where.latitude = { [Op.between]: [lat - latDelta, lat + latDelta] };
-        where.longitude = { [Op.between]: [lng - lngDelta, lng + lngDelta] };
+        where[Op.and] = [...(where[Op.and] || []), nearby(lat, lng, radiusKm, latDelta, lngDelta)];
       }
     }
 
@@ -461,8 +472,7 @@ exports.getRecommended = async (req, res) => {
       if (!isNaN(lat) && !isNaN(lng)) {
         const latDelta = 50 / 111; // ~50km
         const lngDelta = 50 / (111 * Math.cos(lat * Math.PI / 180));
-        where.latitude = { [Op.between]: [lat - latDelta, lat + latDelta] };
-        where.longitude = { [Op.between]: [lng - lngDelta, lng + lngDelta] };
+        where[Op.and] = [nearby(lat, lng, 50, latDelta, lngDelta)];
       }
     }
 

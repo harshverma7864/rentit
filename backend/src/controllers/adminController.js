@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const { applyToWallet } = require('../services/wallet');
 const { sendError } = require('../utils/httpError');
+const { notifyDisputeUpdate } = require('../services/disputeNotice');
 
 // ---- Dashboard ----
 exports.getDashboard = async (req, res) => {
@@ -237,9 +238,11 @@ exports.updateDisputeStatus = async (req, res) => {
     const { status, resolution } = req.body;
     const dispute = await Dispute.findByPk(req.params.id);
     if (!dispute) return res.status(404).json({ error: 'Dispute not found' });
+    const before = { status: dispute.status, resolution: dispute.resolution };
     const updates = { status };
     if (resolution) updates.resolution = resolution;
     await dispute.update(updates);
+    await notifyDisputeUpdate(dispute, before);
     res.json({ dispute });
   } catch (error) {
     res.status(400).json({ error: error.message });

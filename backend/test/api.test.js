@@ -275,3 +275,40 @@ test('boosting takes money once per boost', async () => {
   assert.equal(res.filter(r => r.status === 200).length, 2);
   assert.equal(await balance(owner), 5);
 });
+
+test('chat blocks contact details but not ordinary messages', () => {
+  const { containsBlockedContent: blocked } = require('../src/utils/chatFilter');
+  for (const t of ['call 98765 43210', '9876-54-3210', 'a@b.com', 'come to 12 road', 'come to 12 MG road', '221, 5th Main Road',
+    'flat 402, Lake View', 'sector 62 Noida', 'house no. 5', '3rd floor', '14 Gandhi Nagar', 'on 24-12-2026 call 9876543210']) {
+    assert.equal(blocked(t), true, `should block: ${t}`);
+  }
+  for (const t of ['see you on 1st', 'I can pay 1500 rs on 1st', 'from 24-12-2026 to 26-12-2026', '2026-12-24 works',
+    'can you block 2 days?', 'flat 50% off', 'I will be on the road in 2 days', 'need it for 3 days, 2nd hand is fine', 'the 21st at 10 am']) {
+    assert.equal(blocked(t), false, `should allow: ${t}`);
+  }
+});
+
+test('distance search uses the city centre when a listing has no map location', async () => {
+  const id = await makeItem({ title: 'No pin lamp', locationCity: 'Greater Noida' });
+  const found = async (lat, lng, extra = '') => (await call('GET', `/api/items?latitude=${lat}&longitude=${lng}&radius=15${extra}`)).items.some(i => i.id === id);
+  assert.equal(await found(28.47, 77.50), true);
+  assert.equal(await found(28.47, 77.50, '&search=pin'), true);
+  assert.equal(await found(19.07, 72.87), false);
+});
+
+test('both sides are told when a dispute is decided', async () => {
+  const b = await paidBooking();
+  const form = new FormData();
+  Object.entries({ bookingId: b.id, reason: 'Other', description: 'Something broke' }).forEach(([k, v]) => form.append(k, v));
+  const { dispute } = await call('POST', '/api/disputes', renter, form);
+  await User.update({ role: 'admin' }, { where: { id: other.id } });
+  const before = [await balance(renter), await balance(owner)];
+  const decide = () => call('PATCH', `/api/admin/disputes/${dispute.id}/status`, other, { status: 'resolved', resolution: 'Refund agreed' });
+  assert.equal((await decide()).status, 200);
+  await decide();
+  for (const who of [renter, owner]) {
+    const { notifications } = await call('GET', '/api/notifications', who);
+    assert.equal(notifications.filter(n => n.data?.disputeId === dispute.id && n.message.includes('Refund agreed')).length, 1);
+  }
+  assert.deepEqual([await balance(renter), await balance(owner)], before);
+});

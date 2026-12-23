@@ -10,6 +10,7 @@ const {
 
 const { authLimiter } = require('../middleware/rateLimiter');
 const { decryptDocument, isEncrypted } = require('../services/kycStorage');
+const { notifyDisputeUpdate } = require('../services/disputeNotice');
 
 const KYC_FIELDS = ['aadhaarFront', 'aadhaarBack', 'panFront', 'panBack'];
 
@@ -368,9 +369,11 @@ router.post('/action/disputes/:id/status', async (req, res) => {
     const { status, resolution } = req.body;
     const dispute = await Dispute.findByPk(req.params.id);
     if (dispute) {
+      const before = { status: dispute.status, resolution: dispute.resolution };
       const updates = { status };
       if (resolution) updates.resolution = resolution;
       await dispute.update(updates);
+      await notifyDisputeUpdate(dispute, before);
     }
   } catch (err) { /* ignore */ }
   res.redirect('/admin/disputes?status=open');

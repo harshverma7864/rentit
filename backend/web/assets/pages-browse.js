@@ -132,6 +132,7 @@ const RentForm = ({ item, busyDates }) => {
   const set = (k) => (v) => setF(p => { const n = { ...p, [k]: v }; if (k === 'start' && n.end < v) n.end = v; return n; });
   const days = Math.max(1, Math.round((Date.parse(f.end) - Date.parse(f.start)) / 864e5) || 1);
   const fee = f.delivery === 'pickup' ? 0 : item.deliveryFee;
+  const extra = item.deliveryFee > 0 ? `+${money(item.deliveryFee)}` : 'free';
   const rental = (days * item.pricePerDay + fee) * f.quantity;
   const deposit = item.securityDeposit * f.quantity;
   const clothing = item.specs?.size !== undefined || item.specs?.alterationAvailable !== undefined;
@@ -159,7 +160,7 @@ const RentForm = ({ item, busyDates }) => {
       ${item.quantity > 1 && html`<${Field} label=${`Quantity (up to ${item.quantity})`} type="number" min="1" max=${item.quantity} required value=${f.quantity} onInput=${v => set('quantity')(Math.max(1, Math.min(item.quantity, Number(v) || 1)))}/>`}
     </div>
     ${item.deliveryAvailable && html`<${Field} label="How you get it" as="select" value=${f.delivery} onInput=${set('delivery')}>
-      <option value="pickup">I will pick it up</option>${seller && html`<option value="delivery">Owner delivers (+${money(item.deliveryFee)})</option>`}${inApp && html`<option value="in_app_delivery">RentPe delivery (+${money(item.deliveryFee)})</option>`}<//>`}
+      <option value="pickup">I will pick it up</option>${seller && html`<option value="delivery">Owner delivers (${extra})</option>`}${inApp && html`<option value="in_app_delivery">RentPe delivery (${extra})</option>`}<//>`}
     ${clothing && html`<div class="two"><${Field} label="Your size" value=${f.size} onInput=${set('size')}/><${Field} label="Event date" type="date" value=${f.eventDate} onInput=${set('eventDate')}/></div>
       ${item.specs.alterationAvailable && html`<${Field} label="Alterations needed" value=${f.alteration} onInput=${set('alteration')}/>`}`}
     <${Field} label="Note to the owner (optional)" as="textarea" rows="2" maxlength="2000" value=${f.note} onInput=${set('note')}/>
@@ -207,7 +208,7 @@ export const ItemPage = ({ id }) => {
       <div>
         <${Gallery} item=${item}/>
         <div class="row between"><h1>${item.title}</h1>${!isOwner && html`<button class=${`fav inline-fav ${fav ? 'on' : ''}`} aria-pressed=${fav} aria-label="Save this item" onClick=${() => toggleFavorite(item.id)}>${fav ? '♥' : '♡'}</button>`}</div>
-        <div class="chips">${[CONDITIONS[item.condition], `${item.quantity} in stock`, `Up to ${item.maxRentalDays} days`, item.deliveryAvailable ? `Delivery ${money(item.deliveryFee)}` : 'Pickup only', item.location?.city].filter(Boolean).map(t => html`<span class="tag">${t}</span>`)}</div>
+        <div class="chips">${[CONDITIONS[item.condition], `${item.quantity} in stock`, `Up to ${item.maxRentalDays} days`, item.deliveryAvailable ? (item.deliveryFee > 0 ? `Delivery ${money(item.deliveryFee)}` : 'Free delivery') : 'Pickup only', item.location?.city].filter(Boolean).map(t => html`<span class="tag">${t}</span>`)}</div>
         ${!item.deliveryOptions?.includes('in_app_delivery') && html`<p class="notice">RentPe does not handle delivery for this item, so you and the owner are responsible for any damage. Take photos when you hand it over.</p>`}
         <h2>About this item</h2><p class="pre">${item.description}</p>
         ${specs.length > 0 && html`<h2>Details</h2><dl class="specs">${specs.map(([k, v]) => html`<dt>${words(k)}</dt><dd>${typeof v === 'boolean' ? (v ? 'Yes' : 'No') : words(v)}</dd>`)}</dl>`}
